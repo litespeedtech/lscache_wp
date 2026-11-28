@@ -1249,7 +1249,7 @@ class Utility extends Root {
 			$pattern = '# srcset=([\'"])(.+)\g{1}#iU';
 		} else {
 			// Custom candidate attributes are processed on a single opening tag.
-			$pattern = '#\A<[a-z]+' . self::HTML_ATTR_PREFIX . '\s+' . preg_quote( $attribute, '#' ) . '\s*=\s*([\'"])(.*?)\g{1}#is';
+			$pattern = '#\A<[a-z]+' . self::HTML_ATTR_PREFIX . '[' . self::HTML_WS . ']+' . preg_quote( $attribute, '#' ) . '[' . self::HTML_WS . ']*=[' . self::HTML_WS . ']*([\'"])(.*?)\g{1}#is';
 		}
 		preg_match_all( $pattern, $content, $matches );
 		$srcset_ori   = [];

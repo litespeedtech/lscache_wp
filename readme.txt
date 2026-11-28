@@ -271,6 +271,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Page Optimize** Fixed images not loading on pages with a self-closing style tag in an inline SVG. (ww1way)
 * **Purge** Fixed purges made during WP-Cron not reaching the server. (PR#1109)
 * **Cloud** Fixed an empty usage response not clearing the earlier balance.
+* **Media** Fixed WebP/AVIF replacement in nested WooCommerce gallery slides.
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)
