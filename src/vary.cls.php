@@ -227,7 +227,7 @@ class Vary extends Root {
 	 * Update Guest vary
 	 *
 	 * The WCML integration points Guest Mode at this WordPress-based handler (via
-	 * the `litespeed_guest_vary_url` filter) when the rendered currency needs it,
+	 * the `litespeed_guest_vary_url` filter) when multi-currency is enabled,
 	 * so the cookie issued here is the full vary of a normal page request.
 	 *
 	 * @since 4.0

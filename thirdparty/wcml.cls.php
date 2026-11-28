@@ -52,9 +52,8 @@ class WCML {
 
 		self::_detect_crawler_currency();
 
-		// This check covers Guest Mode requests, which skip apply_vary().
-		// WCML shows the "Switching currency?" cart dialog when a language switch changes the currency. WCML fires its action at init:2 to wp_loaded:2, before third parties load, so read the HTML WCML stored once cache headers are decided. The page is personalized: never cache it. (Not run for a force-public URI: apply_vary() covers it.)
-		add_action('litespeed_control_finalize', function () {
+		// Tag finalization runs before the cache-control header even on force-public Guest Mode pages, which skip both control_finalize and apply_vary().
+		add_action('litespeed_tag_finalize', function () {
 			if (self::_dialog_shown()) {
 				\LiteSpeed\Control::set_nocache_hard('wcml currency switching dialog');
 			}
@@ -241,9 +240,10 @@ class WCML {
 	}
 
 	/**
-	 * Point the Guest Mode script at the WordPress-based vary endpoint when the rendered currency needs a vary cookie.
+	 * Resolve a Guest Mode visitor's currency in WordPress when multi-currency is enabled.
 	 *
-	 * The lightweight guest.vary.php cannot know the currency, so it would issue the plain guest vary and the reload would hit a vary mismatch. The WordPress endpoint runs WCML and issues the full vary of a normal page request. The currency is resolved by WCML, never passed in the URL.
+	 * The cached script is shared even when the visitor who warmed the page used the shop currency.
+	 * Only the visitor's own request can tell whether WCML needs a currency-specific vary.
 	 *
 	 * @since 7.9.4
 	 * @access public
@@ -252,9 +252,6 @@ class WCML {
 	 */
 	public static function guest_vary_url( $url ) {
 		if (!function_exists('wcml_is_multi_currency_on') || !wcml_is_multi_currency_on()) {
-			return $url;
-		}
-		if (empty(self::apply_vary([]))) {
 			return $url;
 		}
 		// Path and query only: the request stays on the current host, even behind a scheme or alias mismatch.
@@ -266,7 +263,7 @@ class WCML {
 		if (false === strpos(substr($path, (int) strrpos($path, '/')), '.')) {
 			$path = trailingslashit($path);
 		}
-		return add_query_arg('litespeed_guest', 1, $path . ($query ? '?' . $query : ''));
+		return add_query_arg([ 'litespeed_guest' => 1 ], $path . ($query ? '?' . $query : ''));
 	}
 
 	/**

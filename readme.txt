@@ -272,6 +272,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Purge** Fixed purges made during WP-Cron not reaching the server. (PR#1109)
 * **Cloud** Fixed an empty usage response not clearing the earlier balance.
 * **Media** Fixed WebP/AVIF replacement in nested WooCommerce gallery slides.
+* **3rd** WCML: fixed guests getting the shop currency on pages first cached in that currency.
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)
