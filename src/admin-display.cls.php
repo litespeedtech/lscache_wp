@@ -1287,7 +1287,7 @@ class Admin_Display extends Base {
 				echo esc_html__( 'This value is overwritten by the filter.', 'litespeed-cache' );
 			}
 
-			echo ' ' . sprintf( esc_html__( 'Currently set to %s', 'litespeed-cache' ), '<code>' . esc_html( $val ) . '</code>' ) . '</div>';
+			echo ' ' . sprintf( esc_html__( 'Currently set to %s', 'litespeed-cache' ), '<code>' . esc_html( $this->_conf_secret( $id ) ? '********' : $val ) . '</code>' ) . '</div>';
 		} elseif ( 'textarea' === $type && null !== $deprecated_filter_val ) {
 			// Show warning for textarea.
 			// Textarea sizes.
@@ -1301,7 +1301,7 @@ class Admin_Display extends Base {
 			?>
 			<div class="litespeed-desc-wrapper">
 				<div class="litespeed-desc"><?php echo esc_html__( 'Value from filter applied', 'litespeed-cache' ); ?>:</div>
-				<textarea readonly rows="<?php echo (int) $rows; ?>" cols="<?php echo (int) $cols; ?>"><?php echo esc_textarea( $val ); ?></textarea>
+				<textarea readonly rows="<?php echo (int) $rows; ?>" cols="<?php echo (int) $cols; ?>"><?php echo esc_textarea( $this->_conf_secret( $id ) ? '********' : $val ); ?></textarea>
 			</div>
 			<?php
 		}
