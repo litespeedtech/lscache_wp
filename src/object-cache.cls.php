@@ -1060,12 +1060,13 @@ class Object_Cache extends Root {
 	 * @since 7.9.4
 	 * @access private
 	 *
+	 * @param bool $root Return the wp-content path even when the data folder exists.
 	 * @return string
 	 */
-	private function _stale_marker() {
+	private function _stale_marker( $root = false ) {
 		$content_dir = defined( 'LSCWP_CONTENT_DIR' ) ? LSCWP_CONTENT_DIR : WP_CONTENT_DIR;
 		$data_dir    = $content_dir . '/' . ( defined( 'LITESPEED_DATA_FOLDER' ) ? LITESPEED_DATA_FOLDER : 'litespeed' );
-		return ( is_dir( $data_dir ) ? $data_dir : $content_dir ) . '/' . self::STALE_MARKER_FILE;
+		return ( ! $root && is_dir( $data_dir ) ? $data_dir : $content_dir ) . '/' . self::STALE_MARKER_FILE;
 	}
 
 	/**
@@ -1082,17 +1083,20 @@ class Object_Cache extends Root {
 	 * @return bool False when the flush failed; the connection is then dropped for this request.
 	 */
 	private function _flush_if_stale() {
-		$marker = $this->_stale_marker();
-		if ( ! file_exists( $marker ) ) {
+		// The marker may sit in either folder: the data folder can appear after the marker was written.
+		$markers = array_filter( array_unique( [ $this->_stale_marker(), $this->_stale_marker( true ) ] ), 'file_exists' );
+		if ( ! $markers ) {
 			return true;
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink
-		if ( ! @unlink( $marker ) ) {
-			// The pending invalidation still applies when filesystem permissions prevent claiming it.
-			$this->debug_oc( 'Cannot remove the stale marker ' . $marker );
-			$this->_conn        = null;
-			$this->_cfg_enabled = false;
-			return false;
+		foreach ( $markers as $marker ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink
+			if ( ! @unlink( $marker ) ) {
+				// The pending invalidation still applies when filesystem permissions prevent claiming it.
+				$this->debug_oc( 'Cannot remove the stale marker ' . $marker );
+				$this->_conn        = null;
+				$this->_cfg_enabled = false;
+				return false;
+			}
 		}
 
 		$this->debug_oc( 'Flush after writes skipped while the backend was unreachable' );
