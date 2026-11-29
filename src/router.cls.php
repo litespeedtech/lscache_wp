@@ -599,8 +599,9 @@ class Router extends Base {
 			case Core::ACTION_QS_SHOW_HEADERS:
 			case Core::ACTION_QS_PURGE_ALL:
 			case Core::ACTION_QS_PURGE_EMPTYCACHE:
-				$allowed = Core::ACTION_QS_PURGE_EMPTYCACHE === $action && $_is_multisite ? $_can_network_option : $_can_option;
-				if ( defined('LITESPEED_ON') && ( $_is_public_action || $allowed ) ) {
+				// Purging every site needs a nonce and network permission; the admin IP alone is not enough.
+				$allowed = Core::ACTION_QS_PURGE_EMPTYCACHE === $action && $_is_multisite ? ( ! $_is_public_action && $_can_network_option ) : ( $_is_public_action || $_can_option );
+				if ( defined('LITESPEED_ON') && $allowed ) {
 					self::$_action = $action;
 				}
 				return;

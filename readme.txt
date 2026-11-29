@@ -274,6 +274,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Media** Fixed WebP/AVIF replacement in nested WooCommerce gallery slides.
 * **3rd** WCML: fixed guests getting the shop currency on pages first cached in that currency.
 * **CLI** Fixed multisite purges mixing tags from different blogs.
+* **Purge** Multisite: purging every site by query string now needs a nonce and network permission.
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)
