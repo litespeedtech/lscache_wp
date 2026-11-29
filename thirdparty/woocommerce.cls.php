@@ -87,7 +87,6 @@ class WooCommerce extends Base {
 		add_action('woocommerce_variation_set_stock', [ $this, 'purge_product' ]); // #984479 Update variations stock
 		add_action( 'woocommerce_product_set_stock_status', [ $this, 'purge_product_stock_status' ], 10, 3 );
 		add_action( 'woocommerce_variation_set_stock_status', [ $this, 'purge_product_stock_status' ], 10, 3 );
-		add_action( 'woocommerce_order_status_cancelled', [ $this, 'purge_cancelled_order_products' ], 20 );
 
 		// Purge product pages when WooCommerce scheduled sales flip prices (#941).
 		// Daily cron after-hooks (WC < 10.5 path, and post-10.5 safety net for products missed by AS):
@@ -718,42 +717,6 @@ class WooCommerce extends Base {
 
 		do_action( 'litespeed_debug', '[3rd] Woo Purge stock status changed [pid] ' . $product->get_id() . ' [status] ' . $stock_status );
 		$this->purge_product( $product, true );
-	}
-
-	/**
-	 * Purge managed-stock products when a WooCommerce order is cancelled.
-	 *
-	 * Cancellation restores stock quantities. Purge affected product pages to
-	 * prevent stale frontend stock display.
-	 *
-	 * @since 7.7
-	 * @param int $order_id WooCommerce order ID.
-	 * @return void
-	 */
-	public function purge_cancelled_order_products( $order_id ) {
-		if ( ! function_exists( 'wc_get_order' ) ) {
-			return;
-		}
-
-		$order = wc_get_order( $order_id );
-		if ( ! $order ) {
-			return;
-		}
-
-		$products = [];
-		foreach ( $order->get_items( 'line_item' ) as $item ) {
-			$product = $item->get_product();
-			if ( ! $product || ! $product->managing_stock() ) {
-				continue;
-			}
-
-			$products[ $product->get_id() ] = $product;
-		}
-
-		foreach ( $products as $product ) {
-			do_action( 'litespeed_debug', '[3rd] Woo Purge cancelled order managed stock [pid] ' . $product->get_id() );
-			$this->purge_product( $product );
-		}
 	}
 
 	/**
