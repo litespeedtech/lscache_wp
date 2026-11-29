@@ -278,6 +278,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Object Cache** Fixed the pending flush being missed when the data folder was created later.
 * **GUI** The overwritten-setting notice no longer shows credential values.
 * **Page Optimize** HTML Minify no longer slows down on long whitespace runs.
+* **Purge** Trashing or deleting an unpublished post now only purges that post.
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)

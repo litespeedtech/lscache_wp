@@ -1164,6 +1164,14 @@ class Purge extends Base {
 		if ( ! $pid || ! in_array( $status, [ 'publish', 'trash', 'private', 'draft' ], true ) ) {
 			return;
 		}
+
+		// An unpublished post is on no public page; leaving publish was already purged by purge_publish().
+		if ( 'draft' === $status || 'trash' === $status ) {
+			self::add( Tag::TYPE_POST . $pid );
+			do_action( 'litespeed_purged_post', $pid );
+			return;
+		}
+
 		$this->_purge_post( $pid );
 	}
 
