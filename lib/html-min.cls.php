@@ -141,11 +141,12 @@ class HTML_MIN {
 
 		// trim each line.
 		// @todo take into account attribute values that span multiple lines.
-		$this->_html = preg_replace( '/^\\s+|\\s+$/m', '', $this->_html );
+		// The lookbehinds start a match only at the start of a whitespace run, so a long run is scanned once.
+		$this->_html = preg_replace( '/^\\s+|(?<!\\s)\\s+$/m', '', $this->_html );
 
 		// remove ws around block/undisplayed elements
 		$this->_html = preg_replace(
-			'/\\s+(<\\/?(?:area|article|aside|base(?:font)?|blockquote|body'
+			'/(?<!\\s)\\s+(<\\/?(?:area|article|aside|base(?:font)?|blockquote|body'
 			. '|canvas|caption|center|col(?:group)?|dd|dir|div|dl|dt|fieldset|figcaption|figure|footer|form'
 			. '|frame(?:set)?|h[1-6]|head|header|hgroup|hr|html|legend|li|link|main|map|menu|meta|nav'
 			. '|ol|opt(?:group|ion)|output|p|param|section|t(?:able|body|head|d|h||r|foot|itle)'
