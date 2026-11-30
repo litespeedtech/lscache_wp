@@ -110,21 +110,15 @@ class Core extends Root {
 		register_deactivation_hook( $plugin_file, [ __NAMESPACE__ . '\Activation', 'register_deactivation' ] );
 
 		if ( defined( 'LITESPEED_ON' ) ) {
-			// Register purge_all actions
-			$purge_all_events = $this->conf( Base::O_PURGE_HOOK_ALL );
-
-			// Purge all on upgrade
-			if ( $this->conf( Base::O_PURGE_ON_UPGRADE ) ) {
-				$purge_all_events[] = 'automatic_updates_complete';
-				$purge_all_events[] = 'upgrader_process_complete';
-				$purge_all_events[] = 'admin_action_do-plugin-upgrade';
-			}
-			foreach ( $purge_all_events as $event ) {
+			// Register purge_all actions, including purge all on upgrade
+			$upgrade_events = $this->conf( Base::O_PURGE_ON_UPGRADE ) ? [ 'automatic_updates_complete', 'upgrader_process_complete' ] : [];
+			foreach ( array_unique( array_merge( $this->conf( Base::O_PURGE_HOOK_ALL ), $upgrade_events ) ) as $event ) {
 				// Don't allow hook to update_option because purge_all will cause infinite loop of update_option
 				if ( in_array( $event, [ 'update_option' ], true ) ) {
 					continue;
 				}
-				add_action( $event, __NAMESPACE__ . '\Purge::purge_all' );
+				// Only a finished upgrade always gets the full purge.
+				add_action( $event, __NAMESPACE__ . '\Purge::' . ( in_array( $event, $upgrade_events, true ) ? 'purge_all' : 'purge_all_by_hook' ) );
 			}
 
 			// Add headers to site health check for full page cache

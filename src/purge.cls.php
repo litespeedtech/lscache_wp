@@ -266,6 +266,20 @@ class Purge extends Base {
 	}
 
 	/**
+	 * Purge All for a configured hook: only an administrator, cron or CLI also purges the generated files, object cache and OPcache.
+	 *
+	 * @since 7.9.5
+	 * @return void
+	 */
+	public static function purge_all_by_hook() {
+		if ( defined( 'LITESPEED_CLI' ) || wp_doing_cron() || ( did_action( 'plugins_loaded' ) && current_user_can( 'manage_options' ) ) ) {
+			self::purge_all();
+		} else {
+			self::purge_all_lscache();
+		}
+	}
+
+	/**
 	 * Purge all caches (LSCache/CSS/JS/localres/object/opcache).
 	 *
 	 * @since 2.2
