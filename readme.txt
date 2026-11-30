@@ -280,6 +280,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Page Optimize** HTML Minify no longer slows down on long whitespace runs.
 * **Purge** Trashing or deleting an unpublished post now only purges that post.
 * **3rd** WooCommerce: cancelling an order no longer purges unless stock is restored.
+* **Multisite** Only a network admin can purge the generated files of all sites.
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)

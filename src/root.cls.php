@@ -96,12 +96,19 @@ abstract class Root {
 	 * @since  3.0
 	 */
 	public function has_cache_folder( $type ) {
-		$subsite_id = is_multisite() && !is_network_admin() ? get_current_blog_id() : '';
+		return file_exists($this->_cache_folder($type));
+	}
 
-		if (file_exists(LITESPEED_STATIC_DIR . '/' . $type . '/' . $subsite_id)) {
-			return true;
-		}
-		return false;
+	/**
+	 * Cache folder for that type: the current site's on multisite, unless a network admin acts on all sites.
+	 *
+	 * @since 7.9.5
+	 * @param string $type Cache type.
+	 * @return string
+	 */
+	private function _cache_folder( $type ) {
+		$all_sites = is_network_admin() && did_action('plugins_loaded') && current_user_can('manage_network_options');
+		return LITESPEED_STATIC_DIR . '/' . $type . '/' . ( is_multisite() && !$all_sites ? get_current_blog_id() : '' );
 	}
 
 	/**
@@ -111,9 +118,7 @@ abstract class Root {
 	 */
 	protected function _maybe_mk_cache_folder( $type ) {
 		if (!$this->has_cache_folder($type)) {
-			$subsite_id = is_multisite() && !is_network_admin() ? get_current_blog_id() : '';
-			$path       = LITESPEED_STATIC_DIR . '/' . $type . '/' . $subsite_id;
-			mkdir($path, 0755, true);
+			mkdir($this->_cache_folder($type), 0755, true);
 		}
 	}
 
@@ -127,9 +132,7 @@ abstract class Root {
 			return;
 		}
 
-		$subsite_id = is_multisite() && !is_network_admin() ? get_current_blog_id() : '';
-
-		File::rrmdir(LITESPEED_STATIC_DIR . '/' . $type . '/' . $subsite_id);
+		File::rrmdir($this->_cache_folder($type));
 
 		// Clear All summary data
 		self::save_summary(false, false, true);
