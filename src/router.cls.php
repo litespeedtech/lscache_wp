@@ -249,7 +249,8 @@ class Router extends Base {
 			return;
 		}
 
-		if (empty($_COOKIE['litespeed_hash'])) {
+		// The crawler only sends GET.
+		if (empty($_COOKIE['litespeed_hash']) || empty($_SERVER['REQUEST_METHOD']) || 'GET' !== $_SERVER['REQUEST_METHOD']) {
 			return;
 		}
 
@@ -272,9 +273,13 @@ class Router extends Base {
 			$hash_data = self::get_option(self::ITEM_HASH, array());
 			if ($hash_data && is_array($hash_data) && !empty($hash_data['hash']) && !empty($hash_data['ts']) && !empty($hash_data['uid'])) {
 				$RUN_DURATION = $this->cls('Crawler')->get_crawler_duration();
-				if (time() - $hash_data['ts'] < $RUN_DURATION && is_string($_COOKIE['litespeed_hash']) && is_string($hash_data['hash']) && hash_equals($hash_data['hash'], $_COOKIE['litespeed_hash'])) {
+				if (time() - $hash_data['ts'] < $RUN_DURATION && is_string($_COOKIE['litespeed_hash']) && is_string($hash_data['hash']) && hash_equals($hash_data['hash'], $_COOKIE['litespeed_hash']) && $this->_can_simulate($hash_data['uid'])) {
 					self::debug('🪪 Role simulator hash matched, escalating user to be uid=' . $hash_data['uid']);
 					wp_set_current_user($hash_data['uid']);
+					// A simulated user only views pages.
+					add_filter('rest_authentication_errors', function () {
+						return new \WP_Error('rest_forbidden', 'Role simulation cannot use the REST API.', [ 'status' => 403 ]);
+					}, PHP_INT_MAX);
 					return;
 				}
 			}
@@ -284,13 +289,37 @@ class Router extends Base {
 	}
 
 	/**
+	 * Whether the role simulator may act as this user: never one who can edit posts on any site.
+	 *
+	 * @since 7.9.5
+	 * @param int $uid User ID.
+	 * @return bool
+	 */
+	private function _can_simulate( $uid ) {
+		if (user_can($uid, 'edit_posts')) {
+			return false;
+		}
+		if (is_multisite()) {
+			foreach (get_blogs_of_user($uid, true) as $blog) {
+				switch_to_blog($blog->userblog_id);
+				$can_edit = user_can($uid, 'edit_posts');
+				restore_current_blog();
+				if ($can_edit) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Get a security hash
 	 *
 	 * @since  3.3
 	 */
 	public function get_hash( $uid ) {
 		// Check if this user has editor access or not
-		if (user_can($uid, 'edit_posts')) {
+		if (!$this->_can_simulate($uid)) {
 			self::debug('🛑 The user with id ' . $uid . ' has editor access, which is not allowed for the role simulator.');
 			return '';
 		}

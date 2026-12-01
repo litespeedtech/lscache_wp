@@ -284,6 +284,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Purge** Purge All Hooks fired by non-admin users now purge the page cache only.
 * **Image Optimize** Uploads can no longer take the name of an image's WebP/AVIF copy.
 * **3rd** WooCommerce: stock quantity changes now follow the Product Update Interval setting.
+* **Crawler** Hardened role simulation; on multisite its Server IP and users need a network admin.
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)
