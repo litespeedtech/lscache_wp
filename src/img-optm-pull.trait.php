@@ -366,7 +366,23 @@ trait Img_Optm_Pull {
 
 		foreach ( $staged as $type => $file ) {
 			$target = 'ori' === $type ? $local_file : $local_file . '.' . $type;
-			$saved  = Img::publish( $file, $target, $root, 'ori' === $type && ! $rm_backup );
+			if ( 'ori' !== $type && file_exists( $target ) ) {
+				// Never replace an existing WebP/AVIF file. Same content is a copy an earlier pull published; anything else is not ours.
+				wp_delete_file( $file );
+				$handle = Img::open_regular( $target, $root );
+				$hash   = hash_init( 'md5' );
+				// A short read is a failure, not different content.
+				$saved = $handle && hash_update_stream( $hash, $handle ) === ( fstat( $handle )['size'] ?? -1 );
+				if ( $handle ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+					fclose( $handle );
+				}
+				if ( $saved && hash_final( $hash ) !== $server_info[ $type . '_md5' ] ) {
+					unset( $server_info[ $type ] );
+				}
+			} else {
+				$saved = Img::publish( $file, $target, $root, 'ori' === $type && ! $rm_backup );
+			}
 			unset( $staged[ $type ] );
 			if ( ! $saved ) {
 				$this->_delete_staged_images( $staged );

@@ -93,6 +93,11 @@ class Media extends Root {
 		// Hook to attachment delete action (PR#844, Issue#841) for AJAX del compatibility.
 		add_action( 'delete_attachment', [ $this, 'delete_attachment' ], 11, 2 );
 
+		// Keep uploads out of the `<image>.webp` / `<image>.avif` names used for optimized copies.
+		add_filter( 'sanitize_file_name', function ( $name ) {
+			return preg_replace( '/\.(jpe?g|png|gif)(\.(?:webp|avif))$/i', '.$1_$2', $name );
+		} );
+
 		// For big images, allow to replace original with scaled image.
 		if ( $this->conf( Base::O_MEDIA_AUTO_RESCALE_ORI ) ) {
 			// Added priority 9 to happen before other functions added.

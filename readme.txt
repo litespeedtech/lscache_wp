@@ -282,6 +282,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **3rd** WooCommerce: cancelling an order no longer purges unless stock is restored.
 * **Multisite** Only a network admin can purge the generated files of all sites.
 * **Purge** Purge All Hooks fired by non-admin users now purge the page cache only.
+* **Image Optimize** Uploads can no longer take the name of an image's WebP/AVIF copy.
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)
