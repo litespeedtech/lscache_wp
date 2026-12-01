@@ -21,6 +21,7 @@ $wet_limit = $img_optm->wet_limit();
 $img_count = $img_optm->img_count();
 
 $optm_summary = Img_Optm::get_summary();
+$ox_imgs      = (int) Img_Optm::get_summary( Optimax::SUMMARY_OX_IMGS );
 
 list($last_run, $is_running) = $img_optm->cron_running( false );
 $finished_percentage         = 0;
@@ -296,6 +297,11 @@ $imgoptm_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_IMG_OPTM .
 							<?php esc_html_e( 'Current image post id position', 'litespeed-cache' ); ?>: <?php echo ! empty( $optm_summary['next_post_id'] ) ? esc_html( $optm_summary['next_post_id'] ) : '-'; ?><br>
 							<?php esc_html_e( 'Maximum image post id', 'litespeed-cache' ); ?>: <?php echo esc_html( $img_count['max_id'] ); ?>
 						</p>
+						<?php if ( $this->conf( Base::O_OPTIMAX ) || $ox_imgs > 0 ) : ?>
+						<p>
+							<?php esc_html_e( 'Images optimized by OptimaX', 'litespeed-cache' ); ?>: <code><?php echo esc_html( $ox_imgs ); ?></code>
+						</p>
+						<?php endif; ?>
 					</div>
 				</div>
 			</div>
