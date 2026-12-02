@@ -610,11 +610,6 @@ class Core extends Root {
 		if ( is_admin() || ! in_array( $method, [ 'GET', 'HEAD' ], true ) || empty( $_SERVER['REQUEST_URI'] ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Raw URL kept as is; only arguments are removed.
-		$uri = explode( '?', $_SERVER['REQUEST_URI'], 2 );
-		if ( ! isset( $uri[1] ) || '' === $uri[1] ) {
-			return;
-		}
 		// Use the same option values as the cache-key rules.
 		$options  = $this->get_options();
 		$patterns = [];
@@ -631,6 +626,15 @@ class Core extends Root {
 			$patterns[] = preg_quote( $prefix ? substr( $rule, 0, -1 ) : $rule, '/' ) . ( $prefix ? '' : '(?:=|&|\z)' );
 		}
 		if ( ! $patterns ) {
+			return;
+		}
+		// The dropped arguments are not part of the cache key, so a cached redirect would be served to visitors whose
+		// own arguments it can't carry. Same-site redirects are never cached, see keep_dropped_qs_on_redirect().
+		add_filter( 'wp_redirect', [ $this, 'keep_dropped_qs_on_redirect' ], 99 );
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Raw URL kept as is; only arguments are removed.
+		$uri = explode( '?', $_SERVER['REQUEST_URI'], 2 );
+		if ( ! isset( $uri[1] ) || '' === $uri[1] ) {
 			return;
 		}
 		$pattern = '/\A(?:' . implode( '|', $patterns ) . ')/';
@@ -653,29 +657,30 @@ class Core extends Root {
 		$query                   = rtrim( $query, '&' );
 		$_SERVER['QUERY_STRING'] = $query;
 		$_SERVER['REQUEST_URI']  = $uri[0] . ( '' !== $query ? '?' . $query : '' );
-
-		if ( $this->_dropped_qs ) {
-			add_filter( 'wp_redirect', [ $this, 'keep_dropped_qs_on_redirect' ], 99 );
-		}
 	}
 
 	/**
-	 * Put the dropped arguments back on a same-site redirect issued while handling this request.
+	 * Keep the dropped arguments on a same-site redirect issued while handling this request, and never cache it.
 	 *
 	 * Without this, a redirect such as the trailing slash canonical one loses the visitor's campaign and ad click arguments
-	 * (utm_*, gclid, fbclid ...), so analytics and ad platforms can't attribute the visit. The redirect then carries one
-	 * visitor's arguments, so it is never cached.
+	 * (utm_*, gclid, fbclid ...), so analytics and ad platforms can't attribute the visit. The redirect is not cached:
+	 * the dropped arguments aren't in the cache key, so a cached plain redirect would be served to tagged visitors (and
+	 * a tagged one would hand one visitor's arguments to others).
 	 *
 	 * @since 7.9.5
 	 * @param string $location Redirect target.
 	 * @return string
 	 */
 	public function keep_dropped_qs_on_redirect( $location ) {
-		if ( ! $this->_dropped_qs || ! is_string( $location ) || '' === $location ) {
+		if ( ! is_string( $location ) || '' === $location ) {
 			return $location;
 		}
 		$to_host = wp_parse_url( $location, PHP_URL_HOST );
 		if ( $to_host && strtolower( $to_host ) !== strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) ) {
+			return $location;
+		}
+		Control::set_nocache( 'same-site redirect while Drop Query String is set' );
+		if ( ! $this->_dropped_qs ) {
 			return $location;
 		}
 		$fragment = '';
@@ -696,7 +701,6 @@ class Core extends Root {
 			return $location . $fragment;
 		}
 		$location .= ( false === strpos( $location, '?' ) ? '?' : ( '?' === substr( $location, -1 ) || '&' === substr( $location, -1 ) ? '' : '&' ) ) . implode( '&', $add );
-		Control::set_nocache( 'redirect carries dropped query strings' );
 
 		return $location . $fragment;
 	}
