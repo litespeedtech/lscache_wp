@@ -56,6 +56,14 @@ class Core extends Root {
 	private $footer_comment = '';
 
 	/**
+	 * Drop Query String arguments removed from this request, as sent (`name=value`).
+	 *
+	 * @var array<string,string>
+	 * @since 7.9.5
+	 */
+	private $_dropped_qs = [];
+
+	/**
 	 * Whether the registry has been loaded and its integrations detected in this request.
 	 *
 	 * @var bool
@@ -636,6 +644,7 @@ class Core extends Root {
 			// PHP keys `utm[x]=1` as `utm` and `utm.x` as `utm_x`, so unset the name the way PHP parsed it.
 			$name = strtr( explode( '[', urldecode( explode( '=', rtrim( $part, '&' ), 2 )[0] ), 2 )[0], ' .', '__' );
 			unset( $_GET[ $name ], $_REQUEST[ $name ] );
+			$this->_dropped_qs[ $name ] = rtrim( $part, '&' );
 		}
 		$query = implode( '', $kept );
 		if ( $query === $uri[1] ) {
@@ -644,6 +653,52 @@ class Core extends Root {
 		$query                   = rtrim( $query, '&' );
 		$_SERVER['QUERY_STRING'] = $query;
 		$_SERVER['REQUEST_URI']  = $uri[0] . ( '' !== $query ? '?' . $query : '' );
+
+		if ( $this->_dropped_qs ) {
+			add_filter( 'wp_redirect', [ $this, 'keep_dropped_qs_on_redirect' ], 99 );
+		}
+	}
+
+	/**
+	 * Put the dropped arguments back on a same-site redirect issued while handling this request.
+	 *
+	 * Without this, a redirect such as the trailing slash canonical one loses the visitor's campaign and ad click arguments
+	 * (utm_*, gclid, fbclid ...), so analytics and ad platforms can't attribute the visit. The redirect then carries one
+	 * visitor's arguments, so it is never cached.
+	 *
+	 * @since 7.9.5
+	 * @param string $location Redirect target.
+	 * @return string
+	 */
+	public function keep_dropped_qs_on_redirect( $location ) {
+		if ( ! $this->_dropped_qs || ! is_string( $location ) || '' === $location ) {
+			return $location;
+		}
+		$to_host = wp_parse_url( $location, PHP_URL_HOST );
+		if ( $to_host && strtolower( $to_host ) !== strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) ) {
+			return $location;
+		}
+		$fragment = '';
+		$hash     = strpos( $location, '#' );
+		if ( false !== $hash ) {
+			$fragment = substr( $location, $hash );
+			$location = substr( $location, 0, $hash );
+		}
+		$existing = [];
+		$query    = wp_parse_url( $location, PHP_URL_QUERY );
+		if ( $query ) {
+			foreach ( explode( '&', $query ) as $part ) {
+				$existing[ strtr( explode( '[', urldecode( explode( '=', $part, 2 )[0] ), 2 )[0], ' .', '__' ) ] = true;
+			}
+		}
+		$add = array_diff_key( $this->_dropped_qs, $existing );
+		if ( ! $add ) {
+			return $location . $fragment;
+		}
+		$location .= ( false === strpos( $location, '?' ) ? '?' : ( '?' === substr( $location, -1 ) || '&' === substr( $location, -1 ) ? '' : '&' ) ) . implode( '&', $add );
+		Control::set_nocache( 'redirect carries dropped query strings' );
+
+		return $location . $fragment;
 	}
 
 	/**
