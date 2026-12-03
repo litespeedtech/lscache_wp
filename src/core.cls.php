@@ -676,7 +676,7 @@ class Core extends Root {
 			return $location;
 		}
 		$to_host = wp_parse_url( $location, PHP_URL_HOST );
-		if ( $to_host && strtolower( $to_host ) !== strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) ) {
+		if ( $to_host && ! $this->_is_own_host( $to_host ) ) {
 			return $location;
 		}
 		Control::set_nocache( 'same-site redirect while Drop Query String is set' );
@@ -703,6 +703,30 @@ class Core extends Root {
 		$location .= ( false === strpos( $location, '?' ) ? '?' : ( '?' === substr( $location, -1 ) || '&' === substr( $location, -1 ) ? '' : '&' ) ) . implode( '&', $add );
 
 		return $location . $fragment;
+	}
+
+	/**
+	 * Whether a redirect target host is this site, counting the www and non-www forms of its host as the same site.
+	 *
+	 * Covers a www to non-www (or reverse) redirect, e.g. from a redirect plugin or a host rule, as well as the site URLs.
+	 *
+	 * @since 7.9.5
+	 * @param string $host Redirect target host.
+	 * @return bool
+	 */
+	private function _is_own_host( $host ) {
+		$bare = static function ( $h ) {
+			$h = strtolower( rtrim( (string) $h, '.' ) );
+			return 0 === strpos( $h, 'www.' ) ? substr( $h, 4 ) : $h;
+		};
+		$host = $bare( $host );
+		foreach ( [ home_url(), site_url() ] as $url ) {
+			$own = wp_parse_url( $url, PHP_URL_HOST );
+			if ( $own && $bare( $own ) === $host ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
