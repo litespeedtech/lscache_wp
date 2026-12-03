@@ -602,6 +602,9 @@ class Core extends Root {
 	 *
 	 * The server drops them from the cache key, so the page must not be generated from them either, whatever form a component reflects the URL in.
 	 *
+	 * When any Drop Query String rule is set, this also registers the `wp_redirect` filter keep_dropped_qs_on_redirect(),
+	 * so a same-site redirect keeps the dropped arguments and is not cached.
+	 *
 	 * @since 7.9.4
 	 * @return void
 	 */
@@ -646,7 +649,7 @@ class Core extends Root {
 				continue;
 			}
 			// PHP keys `utm[x]=1` as `utm` and `utm.x` as `utm_x`, so unset the name the way PHP parsed it.
-			$name = strtr( explode( '[', urldecode( explode( '=', rtrim( $part, '&' ), 2 )[0] ), 2 )[0], ' .', '__' );
+			$name = $this->_qs_arg_name( $part );
 			unset( $_GET[ $name ], $_REQUEST[ $name ] );
 			$this->_dropped_qs[ $name ] = rtrim( $part, '&' );
 		}
@@ -693,14 +696,20 @@ class Core extends Root {
 		$query    = wp_parse_url( $location, PHP_URL_QUERY );
 		if ( $query ) {
 			foreach ( explode( '&', $query ) as $part ) {
-				$existing[ strtr( explode( '[', urldecode( explode( '=', $part, 2 )[0] ), 2 )[0], ' .', '__' ) ] = true;
+				$existing[ $this->_qs_arg_name( $part ) ] = true;
 			}
 		}
 		$add = array_diff_key( $this->_dropped_qs, $existing );
 		if ( ! $add ) {
 			return $location . $fragment;
 		}
-		$location .= ( false === strpos( $location, '?' ) ? '?' : ( '?' === substr( $location, -1 ) || '&' === substr( $location, -1 ) ? '' : '&' ) ) . implode( '&', $add );
+		if ( false === strpos( $location, '?' ) ) {
+			$location .= '?';
+		} elseif ( '?' !== substr( $location, -1 ) && '&' !== substr( $location, -1 ) ) {
+			$location .= '&';
+		}
+		$location .= implode( '&', $add );
+		self::debug( 'Drop QS kept on redirect: ' . implode( '&', $add ) );
 
 		return $location . $fragment;
 	}
@@ -708,25 +717,40 @@ class Core extends Root {
 	/**
 	 * Whether a redirect target host is this site, counting the www and non-www forms of its host as the same site.
 	 *
-	 * Covers a www to non-www (or reverse) redirect, e.g. from a redirect plugin or a host rule, as well as the site URLs.
+	 * Uses Utility::internal() (home host, multisite home_url() host and litespeed_internal_domains, e.g. WPML language
+	 * domains) on the host and on its www/apex twin, so a www to non-www (or reverse) redirect counts as same-site.
 	 *
 	 * @since 7.9.5
 	 * @param string $host Redirect target host.
 	 * @return bool
 	 */
 	private function _is_own_host( $host ) {
-		$bare = static function ( $h ) {
-			$h = strtolower( rtrim( (string) $h, '.' ) );
-			return 0 === strpos( $h, 'www.' ) ? substr( $h, 4 ) : $h;
-		};
-		$host = $bare( $host );
-		foreach ( [ home_url(), site_url() ] as $url ) {
-			$own = wp_parse_url( $url, PHP_URL_HOST );
-			if ( $own && $bare( $own ) === $host ) {
-				return true;
-			}
+		$host = strtolower( rtrim( (string) $host, '.' ) );
+		if ( Utility::internal( $host ) ) {
+			return true;
 		}
-		return false;
+		// Build the twin the same way Crawler_Map does.
+		if ( 0 === strpos( $host, 'www.' ) ) {
+			$twin = substr( $host, 4 );
+		} elseif ( false === strpos( $host, '[' ) && ! filter_var( $host, FILTER_VALIDATE_IP ) ) {
+			$twin = 'www.' . $host;
+		} else {
+			return false;
+		}
+		return Utility::internal( $twin );
+	}
+
+	/**
+	 * Argument name of one query string part, keyed the way PHP parses it into $_GET.
+	 *
+	 * PHP keys `utm[x]=1` as `utm` and `utm.x` as `utm_x`.
+	 *
+	 * @since 7.9.5
+	 * @param string $part One `name=value` part, with or without a trailing `&`.
+	 * @return string
+	 */
+	private function _qs_arg_name( $part ) {
+		return strtr( explode( '[', urldecode( explode( '=', rtrim( $part, '&' ), 2 )[0] ), 2 )[0], ' .', '__' );
 	}
 
 	/**
