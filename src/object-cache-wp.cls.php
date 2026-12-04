@@ -398,7 +398,7 @@ class WP_Object_Cache {
 	 * @param int|string $key    Cache key.
 	 * @param mixed      $data   Value to store.
 	 * @param string     $group  Cache group.
-	 * @param int        $expire TTL seconds.
+	 * @param int|string $expire TTL seconds, or Object_Cache::KEEP_TTL for a counter rewrite.
 	 * @param string     $method Internal set, add or replace operation.
 	 * @return bool
 	 */
@@ -741,7 +741,12 @@ class WP_Object_Cache {
 			$cache_val = 0;
 		}
 
-		$this->set( $key, $cache_val, $group );
+		// Rewrite only a key that still exists, keeping what is left of its lifetime.
+		if ( ! $this->_store( $key, $cache_val, $group, \LiteSpeed\Object_Cache::KEEP_TTL, 'replace' ) ) {
+			// A forced read settles the request copy: a confirmed miss drops it, a read error keeps it.
+			$this->get( $key, $group, true );
+			return false;
+		}
 
 		return $cache_val;
 	}

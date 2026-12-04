@@ -31,6 +31,13 @@ class Object_Cache extends Root {
 	const STALE_MARKER_FILE = '.litespeed_oc_stale';
 
 	/**
+	 * Expiry sentinel for a counter rewrite that keeps the key's remaining lifetime. Never an int, so no caller expiry can match it.
+	 *
+	 * @since 7.9.5
+	 */
+	const KEEP_TTL = 'keep';
+
+	/**
 	 * Whether this request already left the stale marker.
 	 *
 	 * @since 7.9.4
@@ -785,9 +792,9 @@ class Object_Cache extends Root {
 	 * @since  1.8
 	 * @access public
 	 *
-	 * @param string $key    Cache key.
-	 * @param mixed  $data   Data to store.
-	 * @param int    $expire TTL seconds.
+	 * @param string     $key    Cache key.
+	 * @param mixed      $data   Data to store.
+	 * @param int|string $expire TTL seconds, or KEEP_TTL.
 	 * @return bool
 	 */
 	public function set( $key, $data, $expire ) {
@@ -809,9 +816,9 @@ class Object_Cache extends Root {
 	/**
 	 * Replace only an existing shared key, without a separate read.
 	 *
-	 * @param string $key    Cache key.
-	 * @param mixed  $data   Serialized payload.
-	 * @param int    $expire TTL seconds.
+	 * @param string     $key    Cache key.
+	 * @param mixed      $data   Serialized payload.
+	 * @param int|string $expire TTL seconds, or KEEP_TTL.
 	 * @return bool
 	 */
 	public function replace( $key, $data, $expire ) {
@@ -821,10 +828,10 @@ class Object_Cache extends Root {
 	/**
 	 * Share serialization-independent backend storage and expiration handling.
 	 *
-	 * @param string $key    Cache key.
-	 * @param mixed  $data   Serialized payload.
-	 * @param int    $expire TTL seconds.
-	 * @param string $method Internal set, add or replace operation.
+	 * @param string     $key    Cache key.
+	 * @param mixed      $data   Serialized payload.
+	 * @param int|string $expire TTL seconds, or KEEP_TTL to keep what is left of the key's lifetime (Redis only; Memcached cannot read it and stores no expiry).
+	 * @param string     $method Internal set, add or replace operation.
 	 * @return bool|string Backend acknowledgement or false.
 	 */
 	private function _store( $key, $data, $expire, $method ) {
@@ -843,11 +850,22 @@ class Object_Cache extends Root {
 
 		// Per WP Object Cache API, expire=0 means "no expiration".
 		// Key eviction is handled by the cache backend (Redis maxmemory / Memcached LRU).
-		$ttl = (int) $expire;
+		$keep = self::KEEP_TTL === $expire;
+		$ttl  = $keep ? 0 : (int) $expire;
 
 		if ( 'Redis' === $this->_oc_driver ) {
 			try {
 				$options = ( $ttl > 0 ) ? [ 'ex' => $ttl ] : [];
+				if ( $keep ) {
+					// PTTL is -1 for a key without expiry and -2 once the key is gone; a gone key is never written back.
+					$left = $this->_conn->pttl( $key );
+					if ( ! is_int( $left ) || $left < -1 ) {
+						return false;
+					}
+					if ( $left >= 0 ) {
+						$options = [ 'px' => max( 1, $left ) ];
+					}
+				}
 				if ( 'set' !== $method ) {
 					$options[] = 'add' === $method ? 'nx' : 'xx';
 				}
