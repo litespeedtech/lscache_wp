@@ -286,6 +286,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **3rd** WooCommerce: stock quantity changes now follow the Product Update Interval setting.
 * **Crawler** Hardened role simulation; on multisite its Server IP and users need a network admin.
 * **Image Optimize** Fixed Send Optimization Request doing nothing when the next images were already optimized.
+* **Cache** Drop Query String arguments are kept on same-site redirects, which are no longer cached. (tomwattsca #960 PR#1111)
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)

@@ -76,7 +76,7 @@ class Core extends Root {
 		$this->cls( 'Conf' )->init();
 
 		if ( defined( 'LITESPEED_ON' ) ) {
-			$this->_drop_query_strings();
+			$this->cls( 'Router' )->drop_qs();
 		}
 
 		/**
@@ -587,63 +587,6 @@ class Core extends Root {
 		Debug2::ended();
 
 		return $buffer;
-	}
-
-	/**
-	 * Remove Drop Query String arguments from the request before WordPress reads it.
-	 *
-	 * The server drops them from the cache key, so the page must not be generated from them either, whatever form a component reflects the URL in.
-	 *
-	 * @since 7.9.4
-	 * @return void
-	 */
-	private function _drop_query_strings() {
-		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
-		if ( is_admin() || ! in_array( $method, [ 'GET', 'HEAD' ], true ) || empty( $_SERVER['REQUEST_URI'] ) ) {
-			return;
-		}
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Raw URL kept as is; only arguments are removed.
-		$uri = explode( '?', $_SERVER['REQUEST_URI'], 2 );
-		if ( ! isset( $uri[1] ) || '' === $uri[1] ) {
-			return;
-		}
-		// Use the same option values as the cache-key rules.
-		$options  = $this->get_options();
-		$patterns = [];
-		foreach ( (array) $options[ Base::O_CACHE_DROP_QS ] as $rule ) {
-			if ( ! is_string( $rule ) ) {
-				continue;
-			}
-			$rule = trim( $rule );
-			if ( '' === $rule ) {
-				continue;
-			}
-			// CacheKeyModify uses case-sensitive names and a trailing '*' prefix.
-			$prefix     = '*' === substr( $rule, -1 );
-			$patterns[] = preg_quote( $prefix ? substr( $rule, 0, -1 ) : $rule, '/' ) . ( $prefix ? '' : '(?:=|&|\z)' );
-		}
-		if ( ! $patterns ) {
-			return;
-		}
-		$pattern = '/\A(?:' . implode( '|', $patterns ) . ')/';
-		$parts   = preg_split( '/(?<=&)/', $uri[1], -1, PREG_SPLIT_NO_EMPTY );
-		$kept    = [];
-		foreach ( $parts as $part ) {
-			if ( ! preg_match( $pattern, $part ) ) {
-				$kept[] = $part;
-				continue;
-			}
-			// PHP keys `utm[x]=1` as `utm` and `utm.x` as `utm_x`, so unset the name the way PHP parsed it.
-			$name = strtr( explode( '[', urldecode( explode( '=', rtrim( $part, '&' ), 2 )[0] ), 2 )[0], ' .', '__' );
-			unset( $_GET[ $name ], $_REQUEST[ $name ] );
-		}
-		$query = implode( '', $kept );
-		if ( $query === $uri[1] ) {
-			return;
-		}
-		$query                   = rtrim( $query, '&' );
-		$_SERVER['QUERY_STRING'] = $query;
-		$_SERVER['REQUEST_URI']  = $uri[0] . ( '' !== $query ? '?' . $query : '' );
 	}
 
 	/**
