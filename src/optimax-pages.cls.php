@@ -37,6 +37,15 @@ class Optimax_Pages extends Root {
 	/** Most page-change checks listed; the oldest go first. */
 	const CHECK_MAX = 100;
 
+	/** Times one vary's page change goes to QUIC.cloud within CHECK_KEEP (filter `litespeed_optimax_change_limit`; 0: no limit). Past it the vary is paused: a page that renders differently on every visit would be rebuilt without end. */
+	const CHANGE_LIMIT = 3;
+
+	/** Most varies whose page changes are counted. Those that changed once go first: a page that keeps changing is counted again and stays. */
+	const CHANGE_MAX = 1000;
+
+	/** Seconds a build replaced by a PHP patch is kept: long enough for a request that is reading it. */
+	const PATCH_GRACE = 3600;
+
 	/** How a build was made (kept in its manifest): generated, rebuilt in full, or synced by the plugin or QUIC.cloud. */
 	const ACTIONS = [ 'generated', 'rebuilt', 'synced_plugin', 'synced_qc' ];
 
@@ -242,13 +251,14 @@ class Optimax_Pages extends Root {
 	 *
 	 * @since 8.0
 	 * @param int $url_id Page row id.
-	 * @return void
+	 * @return int Rows expired: 0 when another request already did it.
 	 */
 	public function expire( $url_id ) {
 		$n = $this->_expire_rows( [ self::TYPE_HTML, self::TYPE_SRC ], 'url_id = %d', [ (int) $url_id ] );
 		if ( $n ) {
 			self::debug( 'Expired OptimaX builds [url_id] ' . (int) $url_id . ' [rows] ' . $n );
 		}
+		return $n;
 	}
 
 	/**
@@ -257,7 +267,7 @@ class Optimax_Pages extends Root {
 	 * @since 8.0
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
-	 * @return void
+	 * @return int Rows expired: 0 when another request already did it.
 	 */
 	public function expire_vary( $url_tag, $vary ) {
 		$url_id = $this->url_id( $url_tag );
@@ -265,6 +275,7 @@ class Optimax_Pages extends Root {
 		if ( $n ) {
 			self::debug( 'Expired an OptimaX vary for a sync [url_id] ' . $url_id . ' [rows] ' . $n );
 		}
+		return $n;
 	}
 
 	/**
@@ -325,11 +336,27 @@ class Optimax_Pages extends Root {
 		$ext_by_type = [ self::TYPE_HTML => 'html', self::TYPE_SRC => 'json' ];
 		$where       = 'type IN (' . implode( ',', array_keys( $ext_by_type ) ) . ') AND ' . $wpdb->prepare( $where, $args ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
-		$rows = $wpdb->get_results( "SELECT filename, type, url_id, vary FROM `$tb_file` WHERE $where", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $where is prepared above.
+		$rows = $wpdb->get_results( "SELECT id, filename, type, url_id, vary FROM `$tb_file` WHERE $where", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $where is prepared above.
 		if ( ! $rows ) {
 			return 0;
 		}
-		$wpdb->query( "DELETE FROM `$tb_file` WHERE $where" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $where is prepared above.
+		$gone = implode( ',', array_map( 'intval', array_column( $rows, 'id' ) ) );
+		$ids  = implode( ',', array_unique( array_map( 'intval', array_column( $rows, 'url_id' ) ) ) );
+
+		// Whether a JS bundle or used CSS is still needed takes every build's manifest, read only outside a visitor's request (a PHP patch gets here): on a large site that is thousands of files.
+		// In a visitor's request a build goes only when the same page's remaining builds name its files (a patch keeps them); any other stays, row and files, for a cron or admin run.
+		$all = wp_doing_cron() || is_admin() || defined( 'WP_CLI' );
+		foreach ( $all ? [] : $rows as $k => $f ) {
+			$manifest = self::TYPE_HTML === (int) $f['type'] ? $this->load_assets( $f['filename'] ) : null;
+			if ( $manifest && $this->_unused_assets( array_filter( [ $manifest['js'], $manifest['css'] ] ), "url_id IN ($ids) AND id NOT IN ($gone)" ) ) {
+				unset( $rows[ $k ] );
+			}
+		}
+		if ( ! $rows ) {
+			return 0;
+		}
+		$gone = implode( ',', array_map( 'intval', array_column( $rows, 'id' ) ) );
+		$wpdb->query( "DELETE FROM `$tb_file` WHERE id IN ($gone)" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- row ids as integers.
 
 		// Each build's HTML or fingerprint file, and an HTML's asset manifest with the JS bundle and used CSS it names.
 		$dir    = $this->_ox_dir();
@@ -349,12 +376,9 @@ class Optimax_Pages extends Root {
 		}
 
 		// Those JS bundles and used CSS go when no remaining build's manifest names them.
-		$assets = array_unique( array_filter( $assets ) );
-		$live   = $assets ? (array) $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT filename FROM `$tb_file` WHERE type = %d", self::TYPE_HTML ) ) : []; // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		foreach ( $live as $filename ) {
-			$manifest = $assets ? $this->load_assets( $filename ) : null;
-			$assets   = $manifest ? array_diff( $assets, [ $manifest['js'], $manifest['css'] ] ) : $assets;
-		}
+		// The same pages' builds first: a rebuild or a patch mostly keeps its files, so one manifest settles it.
+		$assets = $this->_unused_assets( array_unique( array_filter( $assets ) ), "url_id IN ($ids)" );
+		$assets = $all ? $this->_unused_assets( $assets, "url_id NOT IN ($ids)" ) : [];
 		foreach ( $assets as $file ) {
 			if ( self::_rm( $dir . $file ) ) {
 				self::debug2( 'Deleted unused OptimaX asset ' . $file );
@@ -373,6 +397,50 @@ class Optimax_Pages extends Root {
 		}
 
 		return count( $rows );
+	}
+
+	/**
+	 * The JS bundles and used CSS files that no build among some pages' builds names in its manifest.
+	 *
+	 * @since 8.0
+	 * @param array  $assets File names.
+	 * @param string $where  SQL condition on the url_file table choosing the builds; no outside input.
+	 * @return array The file names none of them names.
+	 */
+	private function _unused_assets( $assets, $where ) {
+		global $wpdb;
+
+		$tb    = Data::cls()->tb( 'url_file' );
+		$files = $assets ? (array) $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT filename FROM `$tb` WHERE type = %d AND $where", self::TYPE_HTML ) ) : []; // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		foreach ( $files as $filename ) {
+			if ( ! $assets ) {
+				break;
+			}
+			$manifest = $this->load_assets( $filename );
+			$assets   = $manifest ? array_diff( $assets, [ $manifest['js'], $manifest['css'] ] ) : $assets;
+		}
+		return $assets;
+	}
+
+	/**
+	 * Give the build a PHP patch replaced a short grace period (PATCH_GRACE): each patch leaves a copy. Its fingerprint is deleted by save_fingerprint().
+	 *
+	 * @since 8.0
+	 * @param string $url_tag  Page identity.
+	 * @param string $vary     Raw vary.
+	 * @param string $filename The replaced build's file name.
+	 * @return void
+	 */
+	public function shorten_grace( $url_tag, $vary, $filename ) {
+		global $wpdb;
+
+		$url_id = $this->url_id( $url_tag );
+		if ( ! $url_id || '' === $filename ) {
+			return;
+		}
+		$tb    = Data::cls()->tb( 'url_file' );
+		$until = time() + self::PATCH_GRACE;
+		$wpdb->query( $wpdb->prepare( "UPDATE `$tb` SET expired = %d WHERE url_id = %d AND vary = %s AND type = %d AND filename = %s AND expired > %d", $until, $url_id, self::vary_key( $vary ), self::TYPE_HTML, $filename, $until ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
 	/**
@@ -444,13 +512,18 @@ class Optimax_Pages extends Root {
 
 		// UCSS/CCSS of pages OptimaX built. Derived table: MySQL can't select from the table it updates.
 		$n_css = $this->_expire_rows( [ self::TYPE_UCSS, self::TYPE_CCSS ], "url_id IN ( SELECT url_id FROM ( SELECT DISTINCT url_id FROM `$tb` WHERE type IN ($ox) ) AS p )" );
-		$n     = $this->_expire_rows( [ self::TYPE_HTML, self::TYPE_SRC ] );
+		$n     = $this->_expire_rows( [ self::TYPE_HTML ] );
+		$this->_expire_rows( [ self::TYPE_SRC ] );
 		$this->_stop_reuse();
-		self::debug( 'All pages redesigned: ' . $why . ' [build rows] ' . $n . ' [css rows] ' . $n_css );
+		self::debug( 'All pages redesigned: ' . $why . ' [builds] ' . $n . ' [css rows] ' . $n_css );
 
 		// Cached pages still carry the old OptimaX HTML.
 		if ( $n ) {
 			Purge::purge_all( 'OptimaX: ' . $why );
+			if ( is_admin() ) {
+				/* translators: %d: number of page versions */
+				Admin_Display::info( sprintf( _n( 'This change affects every OptimaX page: %d page version will be rebuilt on its next visit, each with a new QUIC.cloud request.', 'This change affects every OptimaX page: %d page versions will be rebuilt on their next visit, each with a new QUIC.cloud request.', $n, 'litespeed-cache' ), $n ) );
+			}
 		}
 	}
 
@@ -484,6 +557,7 @@ class Optimax_Pages extends Root {
 			Data::cls()->url_file_clean( 'optimax_src' );
 			// Fingerprints and snapshots are gone, so no check can go on.
 			self::update_option( 'checks', [] );
+			self::update_option( 'changes', [] );
 			if ( $blog_id ) {
 				restore_current_blog();
 			}
@@ -496,7 +570,7 @@ class Optimax_Pages extends Root {
 	 *
 	 * @since 8.0
 	 * @param string $html_md5 Build HTML filename, without extension.
-	 * @param array  $assets   `js` and `css` file names (or ''), `imgs` local paths; when known `action`, `cause` (ACTIONS, CAUSES) and `detail`.
+	 * @param array  $assets   `js` and `css` file names (or ''), `imgs` local paths; when known `action`, `cause` (ACTIONS, CAUSES), `detail`, `stored` (kept from the build a patch or sync came from) and `nonce_miss`.
 	 * @return bool
 	 */
 	public function save_assets( $html_md5, $assets ) {
@@ -536,7 +610,7 @@ class Optimax_Pages extends Root {
 	 *
 	 * @since 8.0
 	 * @param string $html_md5 Build HTML filename, without extension.
-	 * @return array|null `js`, `css`, `imgs` and, when known, `action`, `cause`, `detail` and `at`; null when it is missing or broken.
+	 * @return array|null `js`, `css`, `imgs` and, when known, `action`, `cause`, `detail`, `at`, `stored` and `nonce_miss`; null when it is missing or broken.
 	 */
 	public function load_assets( $html_md5 ) {
 		$manifest = self::_read_json( $this->_ox_dir() . $html_md5 . self::ASSETS_EXT );
@@ -694,7 +768,7 @@ class Optimax_Pages extends Root {
 	 * @since 8.0
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Vary, raw or stored.
-	 * @return array|null `design`, `lines`, `items`, `patches`, `built`, `base`; null when there is none.
+	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `built`, `base`; null when there is none.
 	 */
 	public function load_fingerprint( $url_tag, $vary ) {
 		$filename = Data::cls()->load_url_file( $url_tag, $vary, 'optimax_src' );
@@ -702,7 +776,7 @@ class Optimax_Pages extends Root {
 		if ( ! isset( $fp['v'], $fp['design'], $fp['lines'], $fp['items'] ) || Optimax_Sync::VERSION !== (int) $fp['v'] || ! is_array( $fp['lines'] ) || ! is_array( $fp['items'] ) ) {
 			return null;
 		}
-		return $fp + [ 'patches' => 0, 'built' => 0, 'base' => '' ];
+		return $fp + [ 'patches' => 0, 'built' => 0, 'base' => '', 'nonces' => [] ];
 	}
 
 	/**
@@ -726,6 +800,7 @@ class Optimax_Pages extends Root {
 				'design'  => $fp['design'],
 				'lines'   => $fp['lines'],
 				'items'   => $fp['items'],
+				'nonces'  => array_values( (array) ( $fp['nonces'] ?? [] ) ),
 				'patches' => (int) $patches,
 				'built'   => $built ? (int) $built : time(),
 				// The render itself (pack_base()), needed to sync on QUIC.cloud; without it the fingerprint only compares.
@@ -1000,7 +1075,7 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Keep the render a vary's build was requested with, until its result is stored. A later request replaces it.
+	 * Keep the render a vary's build was requested with, until its result is stored. A later request replaces it, until the build is sent.
 	 *
 	 * @since 8.0
 	 * @param string $url_tag Page identity.
@@ -1013,20 +1088,21 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * The render a new build is compared with: the sync's changed render if queued, else the one the build was requested with (read once).
+	 * The render a new build is compared with: the sync's changed render when the result answers a sync, else the one the build was requested with (read once).
 	 *
 	 * @since 8.0
-	 * @param string $url_tag Page identity.
-	 * @param string $vary    Raw vary.
+	 * @param string $url_tag  Page identity.
+	 * @param string $vary     Raw vary.
+	 * @param bool   $use_sync Whether the result answers a sync request: a sync queued while a build was in flight is not in that build.
 	 * @return array [ `render` (empty when there is none), `fp` (null when not kept), `css` and `same` (save_sync(), sync only) ; whether it is the sync's ].
 	 */
-	public function kept_render( $url_tag, $vary ) {
+	public function kept_render( $url_tag, $vary, $use_sync ) {
 		$file   = $this->_side_file( 'queued', $url_tag, $vary );
 		$kept   = self::_read_json( $file );
 		$queued = self::_unpack_render( $kept, 'render' );
 		self::_rm( $file );
 
-		$snap = $this->_sync( $url_tag, $vary );
+		$snap = $use_sync ? $this->_sync( $url_tag, $vary ) : null;
 		$sync = self::_unpack_render( $snap, 'now' );
 		if ( '' === $sync['render'] ) {
 			return [ $queued, false ];
@@ -1100,6 +1176,87 @@ class Optimax_Pages extends Root {
 			wp_delete_file( $file );
 		}
 		return $exists;
+	}
+
+	/**
+	 * Note that one vary's page change goes to QUIC.cloud, for paused().
+	 *
+	 * @since 8.0
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @return void
+	 */
+	public function note_change( $url_tag, $vary ) {
+		$limit = (int) apply_filters( 'litespeed_optimax_change_limit', self::CHANGE_LIMIT );
+		if ( $limit <= 0 ) {
+			return;
+		}
+
+		$changes = $this->_load_changes();
+		$key     = self::check_key( $url_tag, $vary );
+		$times   = $changes[ $key ] ?? [];
+		unset( $changes[ $key ] );
+		// Room for this vary: the vary that changed the fewest times goes, the oldest of those first.
+		if ( count( $changes ) >= self::CHANGE_MAX ) {
+			uasort( $changes, function ( $a, $b ) {
+				return count( $b ) - count( $a ) ? count( $b ) - count( $a ) : max( $b ) - max( $a );
+			} );
+			$changes = array_slice( $changes, 0, self::CHANGE_MAX - 1, true );
+		}
+		$changes[ $key ] = array_slice( array_merge( $times, [ time() ] ), -$limit );
+		// Read on a page change and on the OptimaX page only: not loaded with every request.
+		add_option( self::name( 'changes' ), '', '', 'no' );
+		self::update_option( 'changes', $changes );
+	}
+
+	/**
+	 * When one vary may send a page change to QUIC.cloud again: it sent CHANGE_LIMIT of them within CHECK_KEEP.
+	 *
+	 * @since 8.0
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @return int A timestamp; 0 when the vary is not paused.
+	 */
+	public function paused( $url_tag, $vary ) {
+		return $this->paused_all()[ self::check_key( $url_tag, $vary ) ] ?? 0;
+	}
+
+	/**
+	 * Every paused vary, for the OptimaX page.
+	 *
+	 * @since 8.0
+	 * @return array check_key() => when its pause ends.
+	 */
+	public function paused_all() {
+		$limit = (int) apply_filters( 'litespeed_optimax_change_limit', self::CHANGE_LIMIT );
+		$until = [];
+		foreach ( $limit > 0 ? $this->_load_changes() : [] as $key => $times ) {
+			if ( count( $times ) >= $limit ) {
+				// The oldest of the last `$limit` leaves the window first.
+				$until[ $key ] = $times[ count( $times ) - $limit ] + self::CHECK_KEEP;
+			}
+		}
+		return $until;
+	}
+
+	/**
+	 * The times each vary's page change went to QUIC.cloud within CHECK_KEEP, oldest first.
+	 *
+	 * @return array check_key() => timestamps.
+	 */
+	private function _load_changes() {
+		$cutoff  = time() - self::CHECK_KEEP;
+		$changes = [];
+		foreach ( (array) self::get_option( 'changes', [] ) as $key => $times ) {
+			$times = array_values( array_filter( (array) $times, function ( $time ) use ( $cutoff ) {
+				return is_int( $time ) && $time > $cutoff;
+			} ) );
+			if ( $times ) {
+				sort( $times );
+				$changes[ $key ] = $times;
+			}
+		}
+		return $changes;
 	}
 
 	/**

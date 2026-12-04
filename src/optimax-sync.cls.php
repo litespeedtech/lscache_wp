@@ -34,7 +34,14 @@ class Optimax_Sync {
 	/**
 	 * Fingerprint format. A stored fingerprint of another format is recorded again, never compared.
 	 */
-	const VERSION = 13;
+	const VERSION = 14;
+
+	/**
+	 * Nonces left out of every comparison (value => `#`, ignore_nonces()): they change with the nonce tick, never by an edit.
+	 *
+	 * @var array
+	 */
+	private static $nonces = [];
 
 	/**
 	 * A page-builder stylesheet (Elementor's `post-*.css`, Divi's `et-cache` files): the builder rewrites it on a save.
@@ -100,7 +107,7 @@ class Optimax_Sync {
 	 *
 	 * @since 8.0
 	 * @param string $html Page HTML.
-	 * @return array|null `design`, `lines` (a hash per design line), `skel`, `items`; null when the HTML cannot be read.
+	 * @return array|null `design`, `lines` (a hash per design line), `skel`, `items`, `nonces`; null when the HTML cannot be read.
 	 */
 	public static function fingerprint( $html ) {
 		$tokens = self::tokenize( $html );
@@ -197,7 +204,12 @@ class Optimax_Sync {
 			$saved = json_decode( (string) wp_json_encode( $items ), true );
 			$items = is_array( $saved ) ? $saved : $items;
 		}
-		return [ 'design' => md5( implode( "\n", $skel ) ), 'lines' => $lines, 'skel' => $skel, 'items' => $items ];
+		// The nonces this render holds, kept with the fingerprint: a later render is compared without them (sig()).
+		// An all-digit nonce is an integer array key: back to a string.
+		$nonces = array_values( array_filter( array_map( 'strval', array_keys( self::$nonces ) ), function ( $nonce ) use ( $html ) {
+			return false !== strpos( $html, $nonce );
+		} ) );
+		return [ 'design' => md5( implode( "\n", $skel ) ), 'lines' => $lines, 'skel' => $skel, 'items' => $items, 'nonces' => $nonces ];
 	}
 
 	/**
@@ -241,20 +253,7 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * A signature of a render's content: two renders showing the same change sign the same.
-	 *
-	 * Serialized, not JSON-encoded: invalid UTF-8 would fail the encode, and every failed encode would sign the same.
-	 *
-	 * @since 8.0
-	 * @param array $items Items of a render.
-	 * @return string
-	 */
-	public static function content_sig( $items ) {
-		return md5( serialize( array_map( [ __CLASS__, 'sig' ], $items ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- hashed, never unserialized.
-	}
-
-	/**
-	 * An item as compared and signed: without per-render values (ids, `uniqid()` tokens, unset JSON keys, next-gen suffixes).
+	 * An item as compared: without per-render values (ids, `uniqid()` tokens, nonces, unset JSON keys, next-gen suffixes).
 	 *
 	 * @since 8.0
 	 * @param array $item Item.
@@ -269,6 +268,9 @@ class Optimax_Sync {
 			return [ $type, self::mask( is_array( $data ) ? (string) wp_json_encode( self::json_set( $data ) ) : $val ), $item[2] ];
 		}
 		if ( self::TYPE_IMG !== $type ) {
+			if ( is_string( $val ) ) {
+				$item[1] = self::unnonce( $val );
+			}
 			return $item;
 		}
 
@@ -728,14 +730,40 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * Mask `uniqid()` tokens (13 hex digits), which change on every render.
+	 * Leave nonces out of this request's comparisons: this render's own, and those of the render a build matches.
+	 *
+	 * @since 8.0
+	 * @param array $nonces Nonces; any other value (an ESI nonce marker) is ignored.
+	 * @return void
+	 */
+	public static function ignore_nonces( $nonces ) {
+		foreach ( (array) $nonces as $nonce ) {
+			if ( is_string( $nonce ) && preg_match( '/^[0-9a-f]{10}$/', $nonce ) ) {
+				self::$nonces[ $nonce ] = '#';
+			}
+		}
+	}
+
+	/**
+	 * A value with the ignored nonces (ignore_nonces()) masked.
+	 *
+	 * @since 8.0
+	 * @param string $val Value.
+	 * @return string
+	 */
+	private static function unnonce( $val ) {
+		return self::$nonces ? strtr( (string) $val, self::$nonces ) : $val;
+	}
+
+	/**
+	 * Mask `uniqid()` tokens (13 hex digits), which change on every render, and the ignored nonces.
 	 *
 	 * @since 8.0
 	 * @param string $val Attribute value or inline CSS.
 	 * @return string
 	 */
 	private static function mask( $val ) {
-		return preg_replace( '~(?<![0-9a-f])[0-9a-f]{13}(?![0-9a-f])~i', '#', $val );
+		return preg_replace( '~(?<![0-9a-f])[0-9a-f]{13}(?![0-9a-f])~i', '#', self::unnonce( $val ) );
 	}
 
 	/**

@@ -36,6 +36,9 @@ class Optimax extends Cloud_Queue_Svc {
 	/** Settings OptimaX turns on while it is on (Mobile Cache stays the owner's choice). */
 	const REQUIRED = [ self::O_CACHE, self::O_CACHE_BROWSER, self::O_MEDIA_ADD_MISSING_SIZES ];
 
+	/** The latest nonce ticks a build's nonces are looked up in, besides the ticks it was stored in (_fresh_nonces()). */
+	const NONCE_TICKS = 100;
+
 	/**
 	 * The custom vary cookies Vary last finalized (`litespeed_vary_curr_cookies`).
 	 *
@@ -51,7 +54,7 @@ class Optimax extends Cloud_Queue_Svc {
 	private static $_esi_nonces = [];
 
 	/**
-	 * Every nonce action this logged-out render created.
+	 * Every nonce action of this logged-out render: created or verified, and the ESI nonces (serve() runs `nonce_user_logged_out` for each).
 	 *
 	 * @var array
 	 */
@@ -72,6 +75,13 @@ class Optimax extends Cloud_Queue_Svc {
 	private $_design_changed = false;
 
 	/**
+	 * When this request's vary may send a page change to QUIC.cloud again (Optimax_Pages::paused()); 0: it is not paused.
+	 *
+	 * @var int
+	 */
+	private $_paused = 0;
+
+	/**
 	 * This request's local stylesheets as a sync may show them (Optimax_Sync::sheet_changes(), set by _same_sheets()).
 	 *
 	 * @var array
@@ -90,7 +100,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 *
 	 * @var array
 	 */
-	private $_sent = [];
+	private $_last_sent = [];
 
 	/**
 	 * Runs the queue, then puts back the pages whose build could not be stored and the pages QUIC.cloud was unavailable for.
@@ -118,12 +128,12 @@ class Optimax extends Cloud_Queue_Svc {
 			}
 		}
 
-		$this->_retry = [];
-		$this->_sent  = [];
-		$down         = [];
-		$on_503       = function ( $service ) use ( &$down ) {
+		$this->_retry     = [];
+		$this->_last_sent = [];
+		$down             = [];
+		$on_503           = function ( $service ) use ( &$down ) {
 			if ( Cloud::SVC_OPTIMAX === $service ) {
-				$down += $this->_sent;
+				$down += $this->_last_sent;
 				// The service's own cool-down: the rest of this run is not sent to a service that is down.
 				Cloud::save_summary( [ 'ttl.' . Cloud::SVC_OPTIMAX => time() + 15 * MINUTE_IN_SECONDS ] );
 			}
@@ -150,7 +160,7 @@ class Optimax extends Cloud_Queue_Svc {
 				/* translators: %s: a time span, e.g. "15 mins" */
 				Admin_Display::info( sprintf( __( 'QUIC.cloud is temporarily unavailable. The OptimaX queue stopped and will try again in %s.', 'litespeed-cache' ), human_time_diff( time(), time() + $wait ) ) );
 			}
-		} elseif ( $this->_sent && ! empty( $this->_summary['ox_503'] ) ) {
+		} elseif ( $this->_last_sent && ! empty( $this->_summary['ox_503'] ) ) {
 			unset( $this->_summary['ox_503'] );
 			self::save_summary();
 		}
@@ -159,6 +169,14 @@ class Optimax extends Cloud_Queue_Svc {
 		if ( $wait > 0 && ! $down && ! wp_doing_cron() ) {
 			/* translators: %s: a time span, e.g. "20 seconds" */
 			Admin_Display::info( sprintf( __( 'QUIC.cloud asked OptimaX to wait %s before its next request.', 'litespeed-cache' ), human_time_diff( time(), time() + $wait ) ) );
+		}
+		// A request QUIC.cloud did not take (try later, its cool-down) is still queued: a later render replaces its kept render again.
+		$queue = $this->_last_sent ? $this->load_queue( 'optimax' ) : [];
+		foreach ( array_keys( $this->_last_sent ) as $queue_k ) {
+			if ( isset( $queue[ $queue_k ]['sent'] ) ) {
+				unset( $queue[ $queue_k ]['sent'] );
+				$this->save_queue( 'optimax', $queue );
+			}
 		}
 		if ( $lock ) {
 			flock( $lock, LOCK_UN );
@@ -190,13 +208,15 @@ class Optimax extends Cloud_Queue_Svc {
 		foreach ( [ self::O_CDN, self::O_CDN_MAPPING, self::O_CDN_ORI, self::O_CDN_ORI_DIR, self::O_CDN_EXC, self::O_CDN_ATTR ] as $id ) {
 			add_action( 'update_option_' . Conf::name( $id ), [ __CLASS__, 'cdn_changed' ], 10, 2 );
 		}
-		add_filter( 'litespeed_vary_curr_cookies', [ __CLASS__, 'vary_cookies' ], PHP_INT_MAX );
-		add_filter( 'litespeed_esi_params', [ __CLASS__, 'esi_block' ], PHP_INT_MAX, 2 );
-		add_filter( 'nonce_user_logged_out', [ __CLASS__, 'nonce_action' ], PHP_INT_MAX, 2 );
 
-		// A qcbot request is served the build unchecked, so it must not enter the public cache; decided before the cache headers are sent.
+		// What serve() needs of a request, only while OptimaX is on.
 		if ( Conf::cls()->conf( self::O_OPTIMAX ) && ! ( defined( 'LITESPEED_DISABLE_ALL' ) && LITESPEED_DISABLE_ALL ) ) {
-			add_action( 'litespeed_control_finalize', [ static::cls(), 'qcbot_nocache' ] );
+			add_filter( 'litespeed_vary_curr_cookies', [ __CLASS__, 'vary_cookies' ], PHP_INT_MAX );
+			add_filter( 'litespeed_esi_params', [ __CLASS__, 'esi_block' ], PHP_INT_MAX, 2 );
+			add_filter( 'nonce_user_logged_out', [ __CLASS__, 'nonce_action' ], PHP_INT_MAX, 2 );
+			// Decided before the cache headers are sent.
+			add_action( 'litespeed_control_finalize', [ static::cls(), 'keep_out_of_cache' ] );
+			add_action( 'litespeed_optimax_pause_end', [ __CLASS__, 'pause_end' ] );
 		}
 	}
 
@@ -233,42 +253,51 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * Refresh a build's nonces: it holds those of QUIC.cloud's fetch, which expire.
+	 * Refresh a build's nonces: it holds those of QUIC.cloud's fetch, or of a later PHP patch or sync, which expire.
 	 * Each is swapped for this render's value for its action: the current nonce, or the marker that becomes an ESI nonce block.
 	 *
 	 * @since 8.0
 	 * @param string $html   Stored OptimaX HTML.
+	 * @param string $buffer This render.
 	 * @param int    $stored When the build was stored.
-	 * @return string|false False: a page with ESI nonces whose build has no nonce-shaped value or none of the expected ones, so they cannot be refreshed.
+	 * @return string|false False: an ESI nonce this render prints is not in the build, so it cannot be refreshed.
 	 */
-	private function _fresh_nonces( $html, $stored ) {
+	private function _fresh_nonces( $html, $buffer, $stored ) {
 		// The build's nonce-shaped values, read once: only those are looked up.
-		if ( ! preg_match_all( '/(?<![0-9a-f])[0-9a-f]{10}(?![0-9a-f])/', $html, $m ) ) {
-			return self::$_esi_nonces ? false : $html;
-		}
+		preg_match_all( '/(?<![0-9a-f])[0-9a-f]{10}(?![0-9a-f])/', $html, $m );
 		$found = array_flip( $m[0] );
 
 		$actions = self::$_nonces + self::$_esi_nonces;
-
-		$swap = [];
-		foreach ( $actions as $action ) {
+		$swap    = [];
+		$hit     = [];
+		foreach ( $found ? $actions : [] as $key => $action ) {
 			$half = (int) apply_filters( 'nonce_life', DAY_IN_SECONDS, $action ) / 2;
 			if ( $half <= 0 ) {
 				continue;
 			}
-			// The tick the build was stored in and the two before it: the fetch came earlier.
+			// The tick the build was stored in and the two before it (the fetch came earlier), then the latest ticks: a PHP patch or a sync writes the nonce of its own tick.
 			// The fetch is logged out with no session (serve() refuses a visitor with an identity).
-			for ( $i = 0; $i < 3; $i++ ) {
-				$old = substr( wp_hash( ( ceil( $stored / $half ) - $i ) . '|' . $action . '|0|', 'nonce' ), -12, 10 );
-				if ( ! isset( $found[ $old ] ) ) {
-					continue;
+			$first = (int) ceil( $stored / $half ) - 2;
+			$last  = (int) wp_nonce_tick( $action );
+			$ticks = range( $first, $first + 2 );
+			if ( $last > $first + 2 ) {
+				$ticks = array_merge( $ticks, range( max( $first + 3, $last - self::NONCE_TICKS + 1 ), $last ) );
+			}
+			foreach ( $ticks as $tick ) {
+				$old = substr( wp_hash( $tick . '|' . $action . '|0|', 'nonce' ), -12, 10 );
+				if ( isset( $found[ $old ] ) ) {
+					$swap[ $old ] = wp_create_nonce( $action );
+					$hit[ $key ]  = true;
 				}
-				$swap[ $old ] = wp_create_nonce( $action );
 			}
 		}
-		self::debug2( 'Nonces refreshed: ' . count( $swap ) . ' of ' . count( $actions ) . ' actions' );
-		if ( ! $swap && self::$_esi_nonces ) {
-			return false;
+		self::debug2( 'Nonces refreshed: ' . count( $hit ) . ' of ' . count( $actions ) . ' actions' );
+		// An ESI nonce this render prints must be in the build: as a nonce that was swapped, or already as its marker (a PHP patch wrote it).
+		foreach ( array_diff_key( self::$_esi_nonces, $hit ) as $action ) {
+			$marker = (string) wp_create_nonce( $action );
+			if ( '' !== $marker && false !== strpos( $buffer, $marker ) && false === strpos( $html, $marker ) ) {
+				return false;
+			}
 		}
 		return $swap ? strtr( $html, $swap ) : $html;
 	}
@@ -318,6 +347,20 @@ class Optimax extends Cloud_Queue_Svc {
 	public static function toggled( $old, $val ) {
 		if ( (int) $old !== (int) $val ) {
 			Purge::purge_all_lscache();
+		}
+	}
+
+	/**
+	 * `litespeed_optimax_pause_end` (a one-time cron event): a paused vary's page was cached without OptimaX; purge it so its next render is checked again.
+	 *
+	 * @since 8.0
+	 * @param string $url Page URL.
+	 * @return void
+	 */
+	public static function pause_end( $url ) {
+		if ( is_string( $url ) && '' !== $url ) {
+			self::debug( 'Pause ended, page purged [url] ' . $url );
+			Purge::cls()->purge_url( $url, true, true );
 		}
 	}
 
@@ -605,14 +648,21 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * Build the request body for Cloud::post.
+	 * Build the request body for Cloud::post, and mark the queue item as sent (_queue_vary()).
 	 *
 	 * @param string $queue_k Queue key.
 	 * @param array  $v       Queue item.
 	 * @return array
 	 */
 	protected function _build_payload( $queue_k, $v ) {
-		$this->_sent = [ $queue_k => $v ];
+		$this->_last_sent = [ $queue_k => $v ];
+
+		// From here QUIC.cloud builds the page as it is now: a later render no longer replaces the one the build is compared with (_queue_vary()).
+		$queue = $this->load_queue( 'optimax' );
+		if ( isset( $queue[ $queue_k ] ) ) {
+			$queue[ $queue_k ]['sent'] = time();
+			$this->save_queue( 'optimax', $queue );
+		}
 
 		$data = [
 			'url'        => $v['url'],
@@ -734,6 +784,59 @@ class Optimax extends Cloud_Queue_Svc {
 			$queue[ $queue_k ]['retries'] = $retries;
 			$this->save_queue( 'optimax', $queue );
 		}
+		if ( ! $this->_save_sidecars( $ox, $assets, $queue_k ) ) {
+			return false;
+		}
+
+		// Images before the HTML; an unsaved one is linked back to its original.
+		$imgs = ! empty( $ox['imgs'] ) ? $this->_save_imgs( $ox['imgs'] ) : [ 'saved' => $assets['imgs'], 'restore' => [], 'count' => 0 ];
+		if ( false === $imgs ) {
+			return false;
+		}
+		$assets['imgs'] = $imgs['saved'];
+		$this->_relink_unsaved( $ox, $imgs['restore'], $is_nextgen, $queue_k );
+
+		if ( ! empty( $ox['ucss'] ) && ! $this->_save_css_con( 'ucss', $ox['ucss'], $v['url_tag'], $v['vary'], $queue_k, $is_mobile, $is_nextgen ) ) {
+			return false;
+		}
+
+		if ( ! empty( $ox['ccss'] ) && ! $this->_save_css_con( 'ccss', $ox['ccss'], $v['url_tag'], $v['vary'], $queue_k, $is_mobile, $is_nextgen ) ) {
+			return false;
+		}
+
+		if ( ! $this->_save_con( $ox['html'], $assets, $queue_k, $is_mobile, $is_nextgen, $v, ! empty( $ox['synced'] ) ) ) {
+			return false;
+		}
+		unset( $this->_retry[ $queue_k ] );
+
+		// Count the build's images in Image Optimization's summary.
+		if ( $imgs['count'] ) {
+			Img_Optm::save_summary( [ self::SUMMARY_OX_IMGS => (int) Img_Optm::get_summary( self::SUMMARY_OX_IMGS ) + $imgs['count'] ], true );
+		}
+		if ( isset( $ox['vpi'] ) ) {
+			$this->_save_vpi( $ox['vpi'], $v, $is_mobile );
+		}
+
+		$pages->end_check( $v['url_tag'], $v['vary'], empty( $ox['synced'] ) ? 'rebuilt' : 'synced_qc' );
+		$pages->drop_sync( $v['url_tag'], $v['vary'] );
+		$url_id = $pages->url_id( $v['url_tag'] );
+		if ( $url_id ) {
+			$pages->clean_expired( $url_id );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Save the JS bundle and the external used-CSS file, and repoint the HTML; a failed pull stores nothing.
+	 *
+	 * @since 8.0
+	 * @param array  &$ox     data_optimax payload.
+	 * @param array  &$assets Build manifest.
+	 * @param string $queue_k Queue key.
+	 * @return bool False when a file could not be saved (abort), true otherwise.
+	 */
+	private function _save_sidecars( &$ox, &$assets, $queue_k ) {
 		// Save the JS bundle and the external used-CSS file, and repoint the HTML; a failed pull stores nothing.
 		foreach ( [ 'js' => 'JS bundle', 'css' => 'Used CSS' ] as $ext => $label ) {
 			if ( empty( $ox[ $ext . '_url' ] ) ) {
@@ -760,14 +863,22 @@ class Optimax extends Cloud_Queue_Svc {
 			$assets[ $ext ] = basename( $name );
 		}
 
-		// Images before the HTML; an unsaved one is linked back to its original.
-		$imgs = ! empty( $ox['imgs'] ) ? $this->_save_imgs( $ox['imgs'] ) : [ 'saved' => $assets['imgs'], 'restore' => [], 'count' => 0 ];
-		if ( false === $imgs ) {
-			return false;
-		}
-		$assets['imgs'] = $imgs['saved'];
-		$restored       = 0;
-		foreach ( $imgs['restore'] as $src => $formats ) {
+		return true;
+	}
+
+	/**
+	 * Link the images that were not saved back to their originals in the HTML and CSS.
+	 *
+	 * @since 8.0
+	 * @param array  &$ox        data_optimax payload.
+	 * @param array  $restore    Unsaved images by source URL, with the formats requested.
+	 * @param string $is_nextgen Next-Gen format of this build.
+	 * @param string $queue_k    Queue key.
+	 * @return void
+	 */
+	private function _relink_unsaved( &$ox, $restore, $is_nextgen, $queue_k ) {
+		$restored = 0;
+		foreach ( $restore as $src => $formats ) {
 			// The page links one format, the one this build was requested in.
 			if ( ! in_array( $is_nextgen, $formats, true ) ) {
 				continue;
@@ -787,46 +898,29 @@ class Optimax extends Cloud_Queue_Svc {
 		if ( $restored ) {
 			self::debug2( 'Linked ' . $restored . ' unsaved image(s) back to their originals [k] ' . $queue_k );
 		}
+	}
 
-		if ( ! empty( $ox['ucss'] ) && ! $this->_save_css_con( 'ucss', $ox['ucss'], $v['url_tag'], $v['vary'], $queue_k, $is_mobile, $is_nextgen ) ) {
-			return false;
-		}
-
-		if ( ! empty( $ox['ccss'] ) && ! $this->_save_css_con( 'ccss', $ox['ccss'], $v['url_tag'], $v['vary'], $queue_k, $is_mobile, $is_nextgen ) ) {
-			return false;
-		}
-
-		if ( ! $this->_save_con( $ox['html'], $assets, $queue_k, $is_mobile, $is_nextgen, $v, ! empty( $ox['synced'] ) ) ) {
-			return false;
-		}
-		unset( $this->_retry[ $queue_k ] );
-
-		// Count the build's images in Image Optimization's summary.
-		if ( $imgs['count'] ) {
-			Img_Optm::save_summary( [ self::SUMMARY_OX_IMGS => (int) Img_Optm::get_summary( self::SUMMARY_OX_IMGS ) + $imgs['count'] ], true );
-		}
+	/**
+	 * Save the viewport images in the page's post meta, as VPI does; a page without a post is skipped.
+	 *
+	 * @since 8.0
+	 * @param mixed $vpi       The vpi value of data_optimax.
+	 * @param array $v         Queue item.
+	 * @param bool  $is_mobile Whether the build is for mobile.
+	 * @return void
+	 */
+	private function _save_vpi( $vpi, $v, $is_mobile ) {
 		// Save the viewport images in the page's post meta, as VPI does; a page without a post is skipped.
-		if ( isset( $ox['vpi'] ) ) {
-			$post_id = is_array( $ox['vpi'] ) && array_filter( $ox['vpi'], 'is_string' ) === $ox['vpi'] ? Optimax_Pages::post_id( $v['url'] ) : null;
-			if ( null === $post_id ) {
-				self::debug( '❌ Malformed vpi in data_optimax, not saved' );
-			} elseif ( ! $post_id ) {
-				self::debug2( 'No post for the page, vpi not saved [url] ' . $v['url'] );
-			} else {
-				$name = $is_mobile ? VPI::POST_META_MOBILE : VPI::POST_META;
-				$this->cls( 'Metabox' )->save( $post_id, $name, array_map( 'urldecode', $ox['vpi'] ) );
-				self::debug2( 'Saved vpi [post_id] ' . $post_id . ' [meta] ' . $name );
-			}
+		$post_id = is_array( $vpi ) && array_filter( $vpi, 'is_string' ) === $vpi ? Optimax_Pages::post_id( $v['url'] ) : null;
+		if ( null === $post_id ) {
+			self::debug( '❌ Malformed vpi in data_optimax, not saved' );
+		} elseif ( ! $post_id ) {
+			self::debug2( 'No post for the page, vpi not saved [url] ' . $v['url'] );
+		} else {
+			$name = $is_mobile ? VPI::POST_META_MOBILE : VPI::POST_META;
+			$this->cls( 'Metabox' )->save( $post_id, $name, array_map( 'urldecode', $vpi ) );
+			self::debug2( 'Saved vpi [post_id] ' . $post_id . ' [meta] ' . $name );
 		}
-
-		$pages->end_check( $v['url_tag'], $v['vary'], empty( $ox['synced'] ) ? 'rebuilt' : 'synced_qc' );
-		$pages->drop_sync( $v['url_tag'], $v['vary'] );
-		$url_id = $pages->url_id( $v['url_tag'] );
-		if ( $url_id ) {
-			$pages->clean_expired( $url_id );
-		}
-
-		return true;
 	}
 
 	/**
@@ -844,13 +938,14 @@ class Optimax extends Cloud_Queue_Svc {
 	 * A file, not a page: the browser's Sec-Fetch-Dest says so (not "empty": prefetchers send it), or the URL has a file extension.
 	 *
 	 * @since 8.0
+	 * @param bool $by_header Whether Sec-Fetch-Dest counts; false: by the URL alone.
 	 * @return bool
 	 */
-	private static function _is_static_file_request() {
+	private static function _is_static_file_request( $by_header = true ) {
 		$dest = isset( $_SERVER['HTTP_SEC_FETCH_DEST'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_SEC_FETCH_DEST'] ) ) ) : '';
 
 		// The raw path, not Utility::request_url(): its trailing slash under pretty permalinks hides the extension.
-		return ! in_array( $dest, [ '', 'document', 'iframe', 'frame', 'empty' ], true ) || self::is_file_url( isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		return ( $by_header && ! in_array( $dest, [ '', 'document', 'iframe', 'frame', 'empty' ], true ) ) || self::is_file_url( isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 	}
 
 	/**
@@ -873,10 +968,11 @@ class Optimax extends Cloud_Queue_Svc {
 	 * Whether this request has a live build, decided at init for Guest Mode; serve() still decides at render time.
 	 *
 	 * @since 8.0
+	 * @param bool $any_dest Whatever Sec-Fetch-Dest says: whether the page URL has one (keep_out_of_cache()).
 	 * @return bool
 	 */
-	public function has_build() {
-		if ( ! $this->conf( self::O_OPTIMAX ) || Router::is_logged_in() || self::_is_static_file_request() ) {
+	public function has_build( $any_dest = false ) {
+		if ( ! $this->conf( self::O_OPTIMAX ) || Router::is_logged_in() || self::_is_static_file_request( ! $any_dest ) ) {
 			return false;
 		}
 
@@ -954,17 +1050,18 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * `litespeed_control_finalize`: keep a qcbot response for a page with a build out of the public cache.
-	 * serve() gives qcbot the build without the change check: a spoofed qcbot UA could otherwise pin an old build for every visitor.
-	 * Not with QUIC.cloud CDN on: its requests must stay cacheable.
+	 * `litespeed_control_finalize`: keep a response that gets a page without its OptimaX build's checks out of the public cache.
+	 * A qcbot request: serve() gives qcbot the build without the change check, so a spoofed qcbot UA could otherwise pin an old build for every visitor. Not with QUIC.cloud CDN on: its requests must stay cacheable.
+	 * A request for another destination than a document (`Sec-Fetch-Dest: image` on a page URL): serve() refuses it, and the page without OptimaX would be cached for every visitor.
 	 *
 	 * @since 8.0
 	 * @return void
 	 */
-	public function qcbot_nocache() {
-		if ( self::_is_qcbot() && ! $this->conf( self::O_CDN_QUIC ) && $this->has_build() ) {
+	public function keep_out_of_cache() {
+		$other_dest = self::_is_static_file_request() && ! self::_is_static_file_request( false );
+		if ( ( $other_dest || ( self::_is_qcbot() && ! $this->conf( self::O_CDN_QUIC ) ) ) && $this->has_build( true ) ) {
 			// Hard: a Force Cache URI would cache it over a plain no-cache.
-			Control::set_nocache_hard( 'OX qcbot' );
+			Control::set_nocache_hard( $other_dest ? 'OX not a document request' : 'OX qcbot' );
 		}
 	}
 
@@ -980,45 +1077,12 @@ class Optimax extends Cloud_Queue_Svc {
 	 * @return string|false The optimized HTML content, or false if not available.
 	 */
 	public function serve( $buffer = '' ) {
-		// Only a full HTML document (Core::send_headers_force() ran check_is_html()): never REST/AJAX JSON, feeds or ESI fragments.
-		if ( ! defined( 'LITESPEED_IS_HTML' ) ) {
-			return self::_skip( 'serve() bypassed: not an HTML document' );
+		$bypass = $this->_bypass_reason();
+		if ( '' !== $bypass ) {
+			return self::_skip( 'serve() bypassed: ' . $bypass );
 		}
-		// A missing file answered with WordPress's 404 page: never queued under the file's URL.
-		if ( self::_is_static_file_request() ) {
-			return self::_skip( 'serve() bypassed: static file URL' );
-		}
-		// Not cacheable: the stored HTML would outlive the request it was personalized for.
-		if ( ! Control::is_cacheable() ) {
-			return self::_skip( 'serve() bypassed: not cacheable' );
-		}
-		// Private cache is one visitor's own page (a commenter, a Private Cached URI): never compared with or patched into the shared build.
-		if ( Control::is_private() ) {
-			return self::_skip( 'serve() bypassed: private cache' );
-		}
-		// No main query (wp-login.php with Cache Login Page on): the request URL would resolve to the home page.
-		if ( ! did_action( 'wp' ) ) {
-			return self::_skip( 'serve() bypassed: not a page request' );
-		}
-		// ESI blocks: a build would keep the blocks of the fetch it was made from. Nonce blocks are put back when it is served (_fresh_nonces()).
-		if ( ESI::has_esi() && ( self::$_esi_other || ! self::$_esi_nonces ) ) {
-			return self::_skip( 'serve() bypassed: page has ESI blocks other than nonces' );
-		}
-		// A logged-out visitor with an identity of their own (a WooCommerce guest session): their nonces and ESI markers are theirs alone.
-		foreach ( self::$_esi_nonces as $action ) {
-			if ( wp_get_session_token() || apply_filters( 'nonce_user_logged_out', 0, $action ) ) {
-				return self::_skip( 'serve() bypassed: visitor has their own nonces' );
-			}
-		}
-		// Logged-out pages only: a cached logged-in view would be built once per user vary, for nobody else.
-		if ( Router::is_logged_in() ) {
-			return self::_skip( 'serve() bypassed: logged in' );
-		}
-		// A comment page past the last one renders the post again: each number would be a new OptimaX page.
-		$cpage = (int) get_query_var( 'cpage' );
-		if ( $cpage > 1 && $cpage > ( get_option( 'page_comments' ) ? ceil( get_comments_number() / max( 1, (int) get_option( 'comments_per_page' ) ) ) : 1 ) ) {
-			return self::_skip( 'serve() bypassed: comment page out of range' );
-		}
+		// This render's nonces are no page change: left out of every comparison (_fresh_nonces() refreshes them in the build).
+		Optimax_Sync::ignore_nonces( array_map( 'wp_create_nonce', self::$_nonces ) );
 		// Every missing URL renders the same 404 template: one build under one URL serves them all.
 		// A fixed URL, not the visitor's: Rebuild requests a page by its kept URL, and a missing URL may become a real page.
 		$request_url = is_404() ? home_url( '/optimax-404/' ) : Utility::request_url();
@@ -1028,15 +1092,15 @@ class Optimax extends Cloud_Queue_Svc {
 		}
 		list( $url_tag, $vary ) = $page_vary;
 
-		$pages           = $this->cls( 'Optimax_Pages' );
-		$filepath_prefix = $this->_build_filepath_prefix( 'optimax' );
-		$filename        = $this->cls( 'Data' )->load_url_file( $url_tag, $vary, 'optimax' );
+		$pages    = $this->cls( 'Optimax_Pages' );
+		$filename = $this->cls( 'Data' )->load_url_file( $url_tag, $vary, 'optimax' );
 
 		// Tag every render a build can replace by page, not Tag::get_uri_tag() (its format differs per request).
 		Tag::add( self::page_tag( $url_tag ) );
 
 		// When the build was stored, to find its nonces by; older builds only have their last save.
 		$stored = 0;
+		$assets = null;
 		if ( $filename && ( self::$_nonces || self::$_esi_nonces ) ) {
 			$assets = $pages->load_assets( $filename );
 			$stored = (int) ( $assets['stored'] ?? 0 );
@@ -1051,67 +1115,9 @@ class Optimax extends Cloud_Queue_Svc {
 		}
 
 		if ( $filename && $this->_assets_intact( $filename ) ) {
-			$static_file = LITESPEED_STATIC_DIR . $filepath_prefix . $filename . '.html';
-
-			if ( file_exists( $static_file ) ) {
-				$html = File::read( $static_file );
-				if ( $html ) {
-					// The 404 build is served as is: each missing URL's render differs a little, and comparing them would patch back and forth.
-					// Nor on a qcbot request: QUIC.cloud's fetcher renders differently, so it must not record, compare or confirm a change.
-					if ( ! is_404() && ! self::_is_qcbot() ) {
-						$html = $this->_sync( $html, $buffer, $url_tag, $vary );
-					}
-					if ( false === $html ) {
-						// A crawler or cron request queues nothing: the build stays until a visitor's request shows the change.
-						if ( ! self::_can_queue() ) {
-							return false;
-						}
-						// A design change: the old design's kept UCSS/CCSS no longer fit.
-						$design = $this->_design_changed;
-						if ( $design ) {
-							$pages->clear_kept( $url_tag );
-						}
-						// QUIC.cloud carries the change into the build, or rebuilds it; visitors get the page without OptimaX meanwhile.
-						if ( $this->_queue_sync( $request_url, $url_tag, $vary, $buffer, $filename ) ) {
-							Core::comment( 'OX sync queued: page changed' );
-							return false;
-						}
-						// Sync refused: rebuild.
-						$pages->note_check( $url_tag, $vary, 'rebuild' );
-						$pages->expire( $pages->url_id( $url_tag ) );
-						if ( ! $design ) {
-							$pages->clear_kept( $url_tag );
-						}
-						// Its other varies are still cached with their OptimaX HTML; drop them too.
-						Purge::add( self::page_tag( $url_tag ) );
-						$this->_queue_vary( $request_url, $url_tag, $vary, false, $buffer, 'design', $pages->check_what( $url_tag, $vary ) );
-						Core::comment( 'OX rebuild queued: page changed' );
-						return false;
-					}
-					// A patch made in this request keeps the store time.
-					$fresh = $stored ? $this->_fresh_nonces( $html, $stored ) : $html;
-					// A build older than the rebuild interval (counted from its first serve) is rebuilt while it is still served.
-					// Not on a qcbot render: it is never kept as a baseline.
-					$ttl = (int) apply_filters( 'litespeed_optimax_ttl', self::TTL );
-					$fp  = $ttl > 0 && ! self::_is_qcbot() ? $pages->load_fingerprint( $url_tag, $vary ) : null;
-					if ( $fp && ! empty( $fp['built'] ) && time() - (int) $fp['built'] >= $ttl && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'ttl' ) ) {
-						self::debug( 'Rebuild queued: build older than ' . $ttl . 's' );
-					}
-					// A build whose nonces cannot be refreshed is never served: rebuilt once per build (not from a qcbot request), and again when the rebuild interval ends.
-					if ( false === $fresh ) {
-						if ( ! self::_is_qcbot() && empty( $assets['nonce_miss'] ) && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'nonce' ) ) {
-							$pages->expire_vary( $url_tag, $vary );
-							Core::comment( 'OX rebuild queued: nonces not found' );
-						}
-						return false;
-					}
-					self::debug( 'serve() hit: ' . $filepath_prefix . $filename . '.html' );
-					Core::comment( 'OX served ✅' );
-					return $fresh;
-				}
-				self::debug( 'serve() empty file: ' . $static_file );
-			} else {
-				self::debug( 'serve() file missing: ' . $static_file );
+			$served = $this->_serve_build( $filename, $buffer, $request_url, $url_tag, $vary, $stored, $assets );
+			if ( null !== $served ) {
+				return $served;
 			}
 		}
 
@@ -1123,6 +1129,168 @@ class Optimax extends Cloud_Queue_Svc {
 		}
 
 		return false;
+	}
+
+	/**
+	 * The reason this request is not served an OptimaX build, or an empty string when it may be.
+	 *
+	 * @since 8.0
+	 * @return string
+	 */
+	private function _bypass_reason() {
+		// Only a full HTML document (Core::send_headers_force() ran check_is_html()): never REST/AJAX JSON, feeds or ESI fragments.
+		if ( ! defined( 'LITESPEED_IS_HTML' ) ) {
+			return 'not an HTML document';
+		}
+		// Core calls serve() on every output-handler call. A second call with a document open is the rest of a buffer another plugin flushed early, not a page.
+		// (A call before the document, as ob_clean() makes, was answered above and does not count.)
+		static $seen = false;
+		if ( $seen ) {
+			return 'buffer flushed before the end';
+		}
+		$seen = true;
+		// Cache control is final once Core::send_headers() ran (shutdown). Another plugin flushing the buffer before that would get here ahead of LiteSpeed's no-cache decisions.
+		// With output already sent, send_headers() returned before making them.
+		if ( ! defined( 'LITESPEED_DID_send_headers' ) || headers_sent() ) {
+			return 'cache control not final';
+		}
+		// A missing file answered with WordPress's 404 page: never queued under the file's URL.
+		if ( self::_is_static_file_request() ) {
+			return 'static file URL';
+		}
+		// Not cacheable: the stored HTML would outlive the request it was personalized for.
+		if ( ! Control::is_cacheable() ) {
+			return 'not cacheable';
+		}
+		// Control::output() makes this constant a no-cache header without changing is_cacheable().
+		// phpcs:ignore WordPress.NamingConventions.ValidHookName.NotLowercase
+		if ( defined( 'DONOTCACHEPAGE' ) && apply_filters( 'litespeed_const_DONOTCACHEPAGE', DONOTCACHEPAGE ) ) {
+			return 'DONOTCACHEPAGE';
+		}
+		// Private cache is one visitor's own page (a commenter, a Private Cached URI): never compared with or patched into the shared build.
+		if ( Control::is_private() ) {
+			return 'private cache';
+		}
+		// No main query (wp-login.php with Cache Login Page on): the request URL would resolve to the home page.
+		if ( ! did_action( 'wp' ) ) {
+			return 'not a page request';
+		}
+		// ESI blocks: a build would keep the blocks of the fetch it was made from. Nonce blocks are put back when it is served (_fresh_nonces()).
+		if ( ESI::has_esi() && ( self::$_esi_other || ! self::$_esi_nonces ) ) {
+			return 'page has ESI blocks other than nonces';
+		}
+		// A logged-out visitor with an identity of their own (a WooCommerce guest session): their nonces and ESI markers are theirs alone, and a patch would write them into the shared build.
+		foreach ( self::$_nonces + self::$_esi_nonces as $action ) {
+			if ( wp_get_session_token() || apply_filters( 'nonce_user_logged_out', 0, $action ) ) {
+				return 'visitor has their own nonces';
+			}
+		}
+		// Logged-out pages only: a cached logged-in view would be built once per user vary, for nobody else.
+		if ( Router::is_logged_in() ) {
+			return 'logged in';
+		}
+		// A comment page past the last one renders the post again: each number would be a new OptimaX page.
+		$cpage = (int) get_query_var( 'cpage' );
+		if ( $cpage > 1 && $cpage > ( get_option( 'page_comments' ) ? ceil( get_comments_number() / max( 1, (int) get_option( 'comments_per_page' ) ) ) : 1 ) ) {
+			return 'comment page out of range';
+		}
+
+		return '';
+	}
+
+	/**
+	 * Serve the stored build file of a page, or handle the request when its HTML changed.
+	 *
+	 * @since 8.0
+	 * @param string     $filename    Build file name.
+	 * @param string     $buffer      This render.
+	 * @param string     $request_url Request URL.
+	 * @param string     $url_tag     Page identity.
+	 * @param string     $vary        Raw vary.
+	 * @param int        $stored      When the build was stored.
+	 * @param array|null $assets      The build manifest, when it was loaded.
+	 * @return string|false|null The HTML to serve, false when nothing is served, or null when there is no usable build file.
+	 */
+	private function _serve_build( $filename, $buffer, $request_url, $url_tag, $vary, $stored, $assets ) {
+		$pages           = $this->cls( 'Optimax_Pages' );
+		$filepath_prefix = $this->_build_filepath_prefix( 'optimax' );
+		$static_file     = LITESPEED_STATIC_DIR . $filepath_prefix . $filename . '.html';
+
+		if ( file_exists( $static_file ) ) {
+			$html = File::read( $static_file );
+			if ( $html ) {
+				// The 404 build is served as is: each missing URL's render differs a little, and comparing them would patch back and forth.
+				// Nor on a qcbot request: QUIC.cloud's fetcher renders differently, so it must not record, compare or confirm a change.
+				if ( ! is_404() && ! self::_is_qcbot() ) {
+					$html = $this->_sync( $html, $buffer, $url_tag, $vary );
+				}
+				if ( false === $html ) {
+					// A crawler or cron request queues nothing: the build stays until a visitor's request shows the change.
+					if ( ! self::_can_queue() ) {
+						return false;
+					}
+					// Changed too often (_to_qc()): the build stays, unused, and nothing is queued until its pause ends.
+					if ( $this->_paused ) {
+						// This response is cached without OptimaX: purge it when the pause ends, or it would stay for the cache's whole TTL.
+						if ( ! wp_next_scheduled( 'litespeed_optimax_pause_end', [ $request_url ] ) ) {
+							wp_schedule_single_event( $this->_paused + MINUTE_IN_SECONDS, 'litespeed_optimax_pause_end', [ $request_url ] );
+						}
+						Core::comment( 'OX paused: page changed too often' );
+						return false;
+					}
+					// A design change: the old design's kept UCSS/CCSS no longer fit.
+					$design = $this->_design_changed;
+					if ( $design ) {
+						$pages->clear_kept( $url_tag );
+					}
+					// QUIC.cloud carries the change into the build, or rebuilds it; visitors get the page without OptimaX meanwhile.
+					if ( $this->_queue_sync( $request_url, $url_tag, $vary, $buffer, $filename ) ) {
+						Core::comment( 'OX sync queued: page changed' );
+						return false;
+					}
+					// Sync refused: rebuild.
+					$pages->note_check( $url_tag, $vary, 'rebuild' );
+					// Counted by the request that takes the builds out of service: a second one rendering at the same moment finds none left.
+					if ( $pages->expire( $pages->url_id( $url_tag ) ) ) {
+						$pages->note_change( $url_tag, $vary );
+					}
+					if ( ! $design ) {
+						$pages->clear_kept( $url_tag );
+					}
+					// Its other varies are still cached with their OptimaX HTML; drop them too.
+					Purge::add( self::page_tag( $url_tag ) );
+					$this->_queue_vary( $request_url, $url_tag, $vary, false, $buffer, 'design', $pages->check_what( $url_tag, $vary ) );
+					Core::comment( 'OX rebuild queued: page changed' );
+					return false;
+				}
+				// A patch made in this request keeps the store time.
+				$fresh = $stored ? $this->_fresh_nonces( $html, $buffer, $stored ) : $html;
+				// A build older than the rebuild interval (counted from its first serve) is rebuilt while it is still served.
+				// Not on a qcbot render: it is never kept as a baseline.
+				$ttl = (int) apply_filters( 'litespeed_optimax_ttl', self::TTL );
+				$fp  = $ttl > 0 && ! self::_is_qcbot() ? $pages->load_fingerprint( $url_tag, $vary ) : null;
+				if ( $fp && ! empty( $fp['built'] ) && time() - (int) $fp['built'] >= $ttl && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'ttl' ) ) {
+					self::debug2( 'Rebuild queued: build older than ' . $ttl . 's' );
+				}
+				// A build whose nonces cannot be refreshed is never served: rebuilt once per build (not from a qcbot request), and again when the rebuild interval ends.
+				if ( false === $fresh ) {
+					self::debug( 'Not served: an ESI nonce of the page is not in its build [url] ' . $url_tag );
+					if ( ! self::_is_qcbot() && empty( $assets['nonce_miss'] ) && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'nonce' ) ) {
+						$pages->expire_vary( $url_tag, $vary );
+						Core::comment( 'OX rebuild queued: nonces not found' );
+					}
+					return false;
+				}
+				self::debug( 'serve() hit: ' . $filepath_prefix . $filename . '.html' );
+				Core::comment( 'OX served ✅' );
+				return $fresh;
+			}
+			self::debug( 'serve() empty file: ' . $static_file );
+		} else {
+			self::debug( 'serve() file missing: ' . $static_file );
+		}
+
+		return null;
 	}
 
 	/**
@@ -1142,6 +1310,10 @@ class Optimax extends Cloud_Queue_Svc {
 		if ( ! $fp || '' === $fp['base'] ) {
 			return false;
 		}
+		// A PHP patch of another request replaced the build this one read: its file is only kept a short while (Optimax_Pages::shorten_grace()).
+		if ( $filename !== $this->cls( 'Data' )->load_url_file( $url_tag, $vary, 'optimax' ) ) {
+			return self::_bail( 'sync: the build was replaced meanwhile, rebuilding instead [url] ' . $url_tag );
+		}
 		// QUIC.cloud sees no change in a sheet edited under the same URL and would keep the old used CSS.
 		if ( $this->_sheets['changed'] ) {
 			return self::_bail( 'sync: a stylesheet changed under the same URL, rebuilding instead: ' . implode( ', ', array_slice( $this->_sheets['changed'], 0, 3 ) ) );
@@ -1157,7 +1329,10 @@ class Optimax extends Cloud_Queue_Svc {
 			self::debug( 'Sync queued [url] ' . $url_tag );
 		}
 		$pages->note_check( $url_tag, $vary, 'sync' );
-		$pages->expire_vary( $url_tag, $vary );
+		// Counted by the request that takes the build out of service: a second one rendering at the same moment finds none left.
+		if ( $pages->expire_vary( $url_tag, $vary ) ) {
+			$pages->note_change( $url_tag, $vary );
+		}
 
 		return true;
 	}
@@ -1197,14 +1372,14 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * Queue this request's vary of a page for a build; a vary already queued stays as it is (QUIC.cloud may be building it).
+	 * Queue this request's vary of a page for a build. A vary already queued keeps its request (QUIC.cloud may be building it), unless a sync or a nonce rebuild takes it over.
 	 *
 	 * @since 8.0
 	 * @param string $request_url Request URL.
 	 * @param string $url_tag     Page identity.
 	 * @param string $vary        Raw vary.
 	 * @param bool   $reuse       Send the page's UCSS, CCSS and VPI with the request: its design has not changed since they were made.
-	 * @param string $buffer      This request's render, kept as the render the build is compared with (_save_con()); empty when there is none.
+	 * @param string $buffer      This request's render, kept as the render the build is compared with (_save_con()) until the request is sent; empty when there is none.
 	 * @param string $why         Why it is queued, an Optimax_Pages::CAUSES value kept with its build; `sync` asks QUIC.cloud to carry a page change into the build.
 	 * @param string $why_detail  The change behind it, when there is one.
 	 * @return bool Whether the vary is queued.
@@ -1229,7 +1404,9 @@ class Optimax extends Cloud_Queue_Svc {
 			'why_detail' => substr( (string) $why_detail, 0, 200 ),
 		];
 		$this->_queue = $this->load_queue( 'optimax' );
-		if ( ! isset( $this->_queue[ $queue_k ] ) ) {
+		$before       = $this->_queue;
+		$row          = $before[ $queue_k ] ?? null;
+		if ( null === $row ) {
 			if ( ! $this->_enqueue( $queue_k, $item, $request_url ) ) {
 				return false;
 			}
@@ -1242,11 +1419,20 @@ class Optimax extends Cloud_Queue_Svc {
 			// The queued build is the one that refreshes the nonces.
 			$this->_queue[ $queue_k ]['why'] = 'nonce';
 		}
-		// The other device's vary too.
-		$this->cls( 'Optimax_Pages' )->add_varies( $this->_queue, $item, $this->_max_queue_size() );
-		$this->save_queue( 'optimax', $this->_queue );
-		self::debug( 'Added Optimax queue item [request] ' . substr( hash( 'sha256', $queue_k ), 0, 12 ) );
-		if ( '' !== (string) $buffer ) {
+		// The other device's vary too: with a new or changed request, and on a design change (its builds expired with this one's).
+		if ( $this->_queue[ $queue_k ] !== $row || 'design' === $why ) {
+			$this->cls( 'Optimax_Pages' )->add_varies( $this->_queue, $item, $this->_max_queue_size() );
+		}
+		// A queued vary is asked for again by every uncached render: the queue is saved only when this one changed it.
+		if ( $this->_queue !== $before ) {
+			$this->save_queue( 'optimax', $this->_queue );
+			$did = null === $row ? 'Added' : ( $this->_queue[ $queue_k ] !== $row ? 'Updated' : 'Added the other device of' );
+			self::debug( $did . ' Optimax queue item [why] ' . $why . ' [request] ' . substr( hash( 'sha256', $queue_k ), 0, 12 ) );
+		}
+		// Not once sent: a change made since then is not in the build, and must show as a change on the next render.
+		// A mark an hour old is left from a run that died: QUIC.cloud is not building from it.
+		$sent = (int) ( $this->_queue[ $queue_k ]['sent'] ?? 0 );
+		if ( '' !== (string) $buffer && ( ! $sent || time() - $sent > HOUR_IN_SECONDS ) ) {
 			$this->cls( 'Optimax_Pages' )->save_queued_render( $url_tag, $vary, $buffer );
 		}
 
@@ -1327,6 +1513,9 @@ class Optimax extends Cloud_Queue_Svc {
 			self::debug2( 'sync: fingerprint recorded' );
 			return $html;
 		}
+
+		// The nonces of the render the build matches are not this render's.
+		Optimax_Sync::ignore_nonces( $old['nonces'] );
 
 		$now = $this->_same_sheets( $html, $buffer, $old, $now, $url_tag, $vary );
 		if ( $old['design'] !== $now['design'] ) {
@@ -1442,16 +1631,20 @@ class Optimax extends Cloud_Queue_Svc {
 		if ( ! File::save_atomic( $file, $patched ) ) {
 			return self::_bail( '❌ Failed to save patched build [file] ' . $file );
 		}
-		$assets = $pages->load_assets( (string) $this->cls( 'Data' )->load_url_file( $url_tag, $vary, 'optimax' ) );
+		$data     = $this->cls( 'Data' );
+		$replaced = (string) $data->load_url_file( $url_tag, $vary, 'optimax' );
+		$assets   = $pages->load_assets( $replaced );
 		if ( ! $assets || ! $pages->save_assets( $md5, array_merge( $assets, [ 'action' => 'synced_plugin', 'cause' => 'patch', 'detail' => 'content: ' . $changed ] ) ) ) {
 			return self::_bail( '❌ No asset manifest for the patched build [file] ' . $file );
 		}
 		$groups = Optimax_Pages::vary_groups( $vary );
-		$this->cls( 'Data' )->save_url( $url_tag, $vary, 'optimax', $md5, dirname( $file ), $groups['mobile'], $groups['nextgen'] );
+		$data->save_url( $url_tag, $vary, 'optimax', $md5, dirname( $file ), $groups['mobile'], $groups['nextgen'] );
 
 		$patches     = (int) $old['patches'] + 1;
 		$now['base'] = Optimax_Pages::pack_base( $buffer );
 		$pages->save_fingerprint( $url_tag, $vary, $now, $patches, empty( $old['built'] ) ? 0 : (int) $old['built'] );
+		// The build a patch replaces is no sync's source, and the patched build keeps its JS, CSS and images: not a rebuilt build's grace period.
+		$pages->shorten_grace( $url_tag, $vary, $replaced );
 		$pages->end_check( $url_tag, $vary, 'synced_plugin' );
 
 		self::debug( 'sync: content updated in PHP [patches] ' . $patches );
@@ -1471,9 +1664,19 @@ class Optimax extends Cloud_Queue_Svc {
 	 */
 	private function _to_qc( $url_tag, $vary, $what ) {
 		// A crawler or cron request queues nothing, so there is no check to note.
-		if ( self::_can_queue() ) {
-			$this->cls( 'Optimax_Pages' )->note_check( $url_tag, $vary, 'sync', $what );
+		if ( ! self::_can_queue() ) {
+			return false;
 		}
+
+		// A page that renders differently on every visit would go to QUIC.cloud on each one: past the limit its vary waits, served without OptimaX.
+		$pages = $this->cls( 'Optimax_Pages' );
+		$until = $pages->paused( $url_tag, $vary );
+		if ( $until ) {
+			$this->_paused = $until;
+			self::debug( 'sync: paused, the page changed too often; not sent to QUIC.cloud before ' . gmdate( 'Y-m-d H:i:s', $until ) . ' UTC [url] ' . $url_tag );
+			return false;
+		}
+		$pages->note_check( $url_tag, $vary, 'sync', $what );
 
 		return false;
 	}
@@ -1820,10 +2023,11 @@ class Optimax extends Cloud_Queue_Svc {
 			return false;
 		}
 
-		// Record the render the new build is compared with, so a change made during the build is still seen.
+		// Record the render the new build is compared with, so a change made during the build shows on the next render.
 		// QUIC.cloud's own read is not comparable with a visitor's render: use the one that showed the synced change, else the one the build was requested with.
+		// A sync queued while this request was in flight is not in its result: that render is not used, and the change shows again on the next render.
 		$pages                    = $this->cls( 'Optimax_Pages' );
-		list( $kept, $from_sync ) = $pages->kept_render( $url_tag, $vary );
+		list( $kept, $from_sync ) = $pages->kept_render( $url_tag, $vary, ! empty( $v['sync'] ) );
 		// The fingerprint taken with the render: one taken now would read today's stylesheets and miss a CSS change made during the build.
 		$fp = $kept['fp'];
 		if ( ! $fp ) {

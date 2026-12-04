@@ -81,6 +81,7 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 			// A change under way shows instead of the last action; a vary whose build it dropped is still listed, with it.
 			$ox_listed = array_column( array_merge( [], ...array_values( $ox_optimized ) ), 'key', 'key' );
 			$ox_open   = [];
+			$ox_paused = $this->cls( 'Optimax_Pages' )->paused_all();
 			foreach ( $this->cls( 'Optimax_Pages' )->checks() as $ox_key => $ox_check ) {
 				if ( empty( $ox_check['done'] ) ) {
 					$ox_open[ $ox_key ] = $ox_check;
@@ -126,6 +127,8 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 									<?php if ( '' !== $ox_check['what'] ) : ?>
 										<br /><span class="litespeed-desc litespeed-left20"><?php echo esc_html( $ox_check['what'] ); ?></span>
 									<?php endif; ?>
+								<?php elseif ( isset( $ox_paused[ $ox_vary['key'] ] ) ) : ?>
+									— <span class="litespeed-warning"><?php /* translators: %s: a time span, e.g. "5 hours" */ echo esc_html( sprintf( __( 'Paused: the page keeps changing. Next check in %s.', 'litespeed-cache' ), human_time_diff( time(), (int) $ox_paused[ $ox_vary['key'] ] ) ) ); ?></span>
 								<?php elseif ( isset( $ox_action_labels[ $ox_vary['action'] ] ) ) : ?>
 									— <span class="litespeed-success"><?php echo esc_html( $ox_action_labels[ $ox_vary['action'] ] ); ?></span>
 									<?php if ( $ox_vary['at'] ) : ?>
