@@ -244,15 +244,15 @@ trait Img_Optm_Manage {
 		}
 		self::debug( 'deleting ' . $short_file_path );
 
-		// del webp
-		$this->__media->info( $short_file_path . '.webp', $this->tmp_pid ) && $this->__media->del( $short_file_path . '.webp', $this->tmp_pid );
-		$this->__media->info( $short_file_path . '.optm.webp', $this->tmp_pid ) && $this->__media->del( $short_file_path . '.optm.webp', $this->tmp_pid );
+		$extension = pathinfo( $short_file_path, PATHINFO_EXTENSION );
 
-		// del avif
-		$this->__media->info( $short_file_path . '.avif', $this->tmp_pid ) && $this->__media->del( $short_file_path . '.avif', $this->tmp_pid );
-		$this->__media->info( $short_file_path . '.optm.avif', $this->tmp_pid ) && $this->__media->del( $short_file_path . '.optm.avif', $this->tmp_pid );
+		// WebP/AVIF copies only exist for these sources; next to any other file the same name is a separate upload.
+		if ( in_array( strtolower( $extension ), [ 'jpg', 'jpeg', 'png', 'gif' ], true ) ) {
+			foreach ( [ '.webp', '.optm.webp', '.avif', '.optm.avif' ] as $postfix ) {
+				$this->__media->info( $short_file_path . $postfix, $this->tmp_pid ) && $this->__media->del( $short_file_path . $postfix, $this->tmp_pid );
+			}
+		}
 
-		$extension      = pathinfo( $short_file_path, PATHINFO_EXTENSION );
 		$local_filename = substr( $short_file_path, 0, -strlen( $extension ) - 1 );
 		$bk_file        = $local_filename . '.bk.' . $extension;
 		$bk_optm_file   = $local_filename . '.bk.optm.' . $extension;

@@ -16,6 +16,7 @@ use LiteSpeed\API;
 use LiteSpeed\Base;
 use LiteSpeed\Control;
 use LiteSpeed\ESI;
+use LiteSpeed\Tag;
 use Automattic\WooCommerce\Internal\OrderReviews\Endpoint;
 use Automattic\WooCommerce\Utilities\FeaturesUtil;
 
@@ -726,7 +727,7 @@ class WooCommerce extends Base {
 	 * - Daily cron after-hooks (`wc_after_products_starting_sales` / `wc_after_products_ending_sales`) → array of IDs.
 	 * - Per-product Action Scheduler events (`wc_product_start_scheduled_sale` / `wc_product_end_scheduled_sale`, WC 10.5+) → single ID.
 	 *
-	 * Force purge via `$stock_status_changed = true` so a price flip is not gated by the stock-update interval config.
+	 * Force purge via `$force = true` so a price flip is not gated by the stock-update interval config.
 	 *
 	 * @since 7.9
 	 * @param int|int[] $product_ids Single product ID (per-product AS callback) or array of IDs (daily cron after-hook).
@@ -743,7 +744,7 @@ class WooCommerce extends Base {
 				continue;
 			}
 			do_action( 'litespeed_debug', '[3rd] Woo Purge sale change [pid] ' . $product->get_id() );
-			$this->purge_product( $product, true );
+			$this->purge_product( $product, true, true );
 		}
 	}
 
@@ -756,79 +757,63 @@ class WooCommerce extends Base {
 	 *
 	 * @param \WC_Product $product Product object.
 	 * @param bool        $stock_status_changed Whether this call is due to stock status transition.
+	 * @param bool        $force Purge by the post purge rules whatever the interval setting.
 	 * @return void
 	 */
-	public function purge_product( $product, $stock_status_changed = false ) {
+	public function purge_product( $product, $stock_status_changed = false, $force = false ) {
 		do_action( 'litespeed_debug', '[3rd] Woo Purge [pid] ' . $product->get_id() );
 
-		$do_purge = function ( $action, $debug = '' ) use ( $product, $stock_status_changed ) {
-			$config = apply_filters( 'litespeed_conf', self::O_UPDATE_INTERVAL );
-			if ( is_null( $config ) ) {
-				$config = self::O_PQS_CS;
-			}
+		$config = apply_filters( 'litespeed_conf', self::O_UPDATE_INTERVAL );
+		if ( is_null( $config ) ) {
+			$config = self::O_PQS_CS;
+		}
 
-			if ( self::O_PQS_CQS === $config ) {
-				$action();
-				if ( $debug ) {
-					do_action( 'litespeed_debug', $debug );
-				}
-			} elseif ( ! $stock_status_changed && self::O_PQS_CS !== $config && $product->is_in_stock() ) {
-				do_action( 'litespeed_debug', '[3rd] Woo No purge needed [option] ' . $config );
-				return false;
-			} elseif ( self::O_PS_CN !== $config && ( $stock_status_changed || ! $product->is_in_stock() ) ) {
-				$action();
-				if ( $debug ) {
-					do_action( 'litespeed_debug', $debug );
-				}
-			}
-			return true;
-		};
+		// A quantity change purges the product for options 0 and 3, and its categories for option 3 only.
+		if ( ! $stock_status_changed && ! in_array( $config, [ self::O_PQS_CS, self::O_PQS_CQS ], true ) ) {
+			do_action( 'litespeed_debug', '[3rd] Woo No purge needed [option] ' . $config );
+			return;
+		}
+		$cats = $stock_status_changed ? self::O_PS_CN !== $config : self::O_PQS_CQS === $config;
+		// Only a stock status or price change follows the site's post purge rules.
+		$full = $force || ( $cats && $stock_status_changed );
 
-		if (
-			! $do_purge(
-				function () use ( $product ) {
-					$this->backend_purge( $product->get_id() );
-				}
-			)
-		) {
+		// A variation's page is its parent's #984479.
+		$vid  = $product->get_id();
+		$pid  = $product->is_type( 'variation' ) ? $product->get_parent_id() : $vid;
+		$ids  = [ $vid, $pid ];
+		$wpml = defined( 'WPML_PLUGIN_BASENAME' );
+		if ( $wpml ) {
+			// Other languages of the product ##972971.
+			$type         = apply_filters( 'wpml_element_type', get_post_type( $pid ) );
+			$trid         = apply_filters( 'wpml_element_trid', false, $pid, $type );
+			$translations = apply_filters( 'wpml_get_element_translations', [], $trid, $type );
+			foreach ( $translations as $translation ) {
+				$ids[] = (int) $translation->element_id;
+			}
+		}
+
+		foreach ( array_unique( $ids ) as $id ) {
+			if ( $full ) {
+				do_action( 'litespeed_purge_post', $id );
+				continue;
+			}
+			do_action( 'litespeed_purge', Tag::TYPE_POST . $id );
+			// Not for the variation itself: backend_purge() would purge its parent by the post rules.
+			if ( $cats && ( $id === $pid || $id !== $vid ) ) {
+				$this->backend_purge( $id );
+			}
+		}
+
+		if ( ! $wpml || ! $cats ) {
 			return;
 		}
 
-		do_action( 'litespeed_purge_post', $product->get_id() );
-
-		// Check if is variation, purge stock too #984479.
-		if ( $product->is_type( 'variation' ) ) {
-			do_action( 'litespeed_purge_post', $product->get_parent_id() );
-		}
-
-		// Check if WPML is enabled ##972971.
-		if ( defined( 'WPML_PLUGIN_BASENAME' ) ) {
-			// Check if it is a variable product and get post/parent ID.
-			$wpml_purge_id = $product->is_type( 'variation' ) ? $product->get_parent_id() : $product->get_id();
-			$type          = apply_filters( 'wpml_element_type', get_post_type( $wpml_purge_id ) );
-			$trid          = apply_filters( 'wpml_element_trid', false, $wpml_purge_id, $type );
-			$translations  = apply_filters( 'wpml_get_element_translations', [], $trid, $type );
-			foreach ( $translations as $lang => $translation ) {
-				do_action( 'litespeed_debug', '[3rd] Woo WPML purge language: ' . $translation->language_code . ' , post ID: ' . $translation->element_id );
-				do_action( 'litespeed_purge_post', $translation->element_id );
-				// use the $translation->element_id as it is post ID of other languages.
-			}
-
-			// Check other languages category and purge if configured.
-			// wp_get_post_terms() only returns default language category ID.
-			$default_cats = wp_get_post_terms( $wpml_purge_id, 'product_cat' );
-			$languages    = apply_filters( 'wpml_active_languages', null );
-
-			foreach ( $default_cats as $default_cat ) {
-				foreach ( $languages as $language ) {
-					$tr_cat_id = icl_object_id( $default_cat->term_id, 'product_cat', false, $language['code'] );
-					$do_purge(
-						function () use ( $tr_cat_id ) {
-							do_action( 'litespeed_purge', self::CACHETAG_TERM . $tr_cat_id );
-						},
-						'[3rd] Woo Purge WPML category [language] ' . $language['code'] . ' [cat] ' . $tr_cat_id
-					);
-				}
+		// wp_get_post_terms() only returns default language category ID.
+		$default_cats = wp_get_post_terms( $pid, 'product_cat' );
+		$languages    = apply_filters( 'wpml_active_languages', null );
+		foreach ( $default_cats as $default_cat ) {
+			foreach ( $languages as $language ) {
+				do_action( 'litespeed_purge', self::CACHETAG_TERM . icl_object_id( $default_cat->term_id, 'product_cat', false, $language['code'] ) );
 			}
 		}
 	}
@@ -1087,7 +1072,8 @@ class WooCommerce extends Base {
 				continue;
 			}
 
-			$lscwp_3rd_woocommerce->purge_product( $product );
+			// An editor's bulk edit is a product update, not a stock event.
+			$lscwp_3rd_woocommerce->purge_product( $product, true, true );
 		}
 	}
 }

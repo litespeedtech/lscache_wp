@@ -757,6 +757,13 @@ class Conf extends Base {
 
 		// Validate type
 		$val = $this->type_casting( $val, $id );
+		// The role simulator's address and users are a network decision.
+		if ( in_array( $id, [ self::O_SERVER_IP, self::O_CRAWLER_ROLES ], true ) && is_multisite() && ! defined( 'LITESPEED_CLI' ) && ! current_user_can( 'manage_network_options' ) ) {
+			if ( $val !== $this->type_casting( $this->conf( $id, true ), $id ) ) {
+				Admin_Display::error( __( 'This action requires network administrator permission.', 'litespeed-cache' ) );
+			}
+			return;
+		}
 		if ( self::O_CDN_MAPPING === $id ) {
 			if ( is_multisite() && ! defined( 'LITESPEED_CLI' ) && $val !== $this->type_casting( $this->conf( $id ), $id ) && ! current_user_can( 'unfiltered_html' ) && ! current_user_can( 'manage_network_options' ) ) {
 				Admin_Display::error( __( 'Changing CDN mappings requires permission to manage network options or unfiltered HTML.', 'litespeed-cache' ) );

@@ -204,6 +204,8 @@ trait Img_Optm_Send {
 		$list = [];
 		$more = $post_id ? 1 : $allowance - $total_new;
 		if ( $more > 0 ) {
+			// With nothing waiting, scan on past attachments that are already optimized.
+			$window           = $post_id || $total_new ? $more : max( $more, Cloud::IMG_OPTM_DEFAULT_GROUP );
 			$previous_post_id = $this->_summary['next_post_id'];
 			$q                = "SELECT b.post_id, b.meta_value
 				FROM `$wpdb->posts` a
@@ -217,10 +219,21 @@ trait Img_Optm_Send {
 				LIMIT %d
 				";
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
-			$q = $wpdb->prepare( $q, [ $post_id ? $post_id : $this->_summary['next_post_id'], $more ] );
+			$q = $wpdb->prepare( $q, [ $post_id ? $post_id : $this->_summary['next_post_id'], $window ] );
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
 			$list = $wpdb->get_results( $q );
+			if ( '' !== $wpdb->last_error ) {
+				Admin_Display::error( __( 'Could not read image optimization data.', 'litespeed-cache' ) );
+				$this->_finished_running();
+				return;
+			}
+			$scanned = 0;
 			foreach ( $list as $v ) {
+				// Past the allowance, go on only until something is queued.
+				if ( $scanned >= $more && $this->_img_in_queue ) {
+					break;
+				}
+				++$scanned;
 				if ( ! $v->post_id ) {
 					continue;
 				}
@@ -566,8 +579,20 @@ trait Img_Optm_Send {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
 		$_img_in_queue = $wpdb->get_results( $q );
 		if ( ! $_img_in_queue ) {
-			if ( $post_id ) {
+			$failed = '' !== $wpdb->last_error;
+			$notice = ! $failed && ! $post_id && ! wp_doing_cron();
+			if ( $notice ) {
+				// Like the Send button, look for an attachment after the cursor.
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$left   = $wpdb->get_var( $wpdb->prepare( "SELECT a.ID FROM `$wpdb->posts` a LEFT JOIN `$wpdb->postmeta` b ON b.post_id = a.ID WHERE b.meta_key = '_wp_attachment_metadata' AND a.post_type = 'attachment' AND a.post_status = 'inherit' AND a.post_mime_type IN ('image/jpeg', 'image/png', 'image/gif') AND a.ID > %d LIMIT 1", $this->_summary['next_post_id'] ) );
+				$failed = '' !== $wpdb->last_error;
+			}
+			if ( $failed ) {
+				Admin_Display::error( __( 'Could not read image optimization data.', 'litespeed-cache' ) );
+			} elseif ( $post_id ) {
 				Admin_Display::error( __( 'No valid image found in the current request.', 'litespeed-cache' ) );
+			} elseif ( $notice ) {
+				Admin_Display::info( $left ? __( 'No image needing optimization was found in this scan. Send the request again to continue.', 'litespeed-cache' ) : __( 'No image needing optimization was found. All images have been scanned.', 'litespeed-cache' ) );
 			}
 			return;
 		}

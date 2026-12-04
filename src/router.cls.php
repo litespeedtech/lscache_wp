@@ -85,6 +85,14 @@ class Router extends Base {
 	private static $_frontend_path;
 
 	/**
+	 * Drop Query String arguments removed from this request, as sent.
+	 *
+	 * @var string[]
+	 * @since 7.9.5
+	 */
+	private $_dropped_qs = [];
+
+	/**
 	 * Redirect to self to continue operation
 	 *
 	 * Note: must return when use this func. CLI/Cron call won't die in this func.
@@ -249,7 +257,8 @@ class Router extends Base {
 			return;
 		}
 
-		if (empty($_COOKIE['litespeed_hash'])) {
+		// The crawler only sends GET.
+		if (empty($_COOKIE['litespeed_hash']) || empty($_SERVER['REQUEST_METHOD']) || 'GET' !== $_SERVER['REQUEST_METHOD']) {
 			return;
 		}
 
@@ -272,9 +281,13 @@ class Router extends Base {
 			$hash_data = self::get_option(self::ITEM_HASH, array());
 			if ($hash_data && is_array($hash_data) && !empty($hash_data['hash']) && !empty($hash_data['ts']) && !empty($hash_data['uid'])) {
 				$RUN_DURATION = $this->cls('Crawler')->get_crawler_duration();
-				if (time() - $hash_data['ts'] < $RUN_DURATION && is_string($_COOKIE['litespeed_hash']) && is_string($hash_data['hash']) && hash_equals($hash_data['hash'], $_COOKIE['litespeed_hash'])) {
+				if (time() - $hash_data['ts'] < $RUN_DURATION && is_string($_COOKIE['litespeed_hash']) && is_string($hash_data['hash']) && hash_equals($hash_data['hash'], $_COOKIE['litespeed_hash']) && $this->_can_simulate($hash_data['uid'])) {
 					self::debug('🪪 Role simulator hash matched, escalating user to be uid=' . $hash_data['uid']);
 					wp_set_current_user($hash_data['uid']);
+					// A simulated user only views pages.
+					add_filter('rest_authentication_errors', function () {
+						return new \WP_Error('rest_forbidden', 'Role simulation cannot use the REST API.', [ 'status' => 403 ]);
+					}, PHP_INT_MAX);
 					return;
 				}
 			}
@@ -284,13 +297,37 @@ class Router extends Base {
 	}
 
 	/**
+	 * Whether the role simulator may act as this user: never one who can edit posts on any site.
+	 *
+	 * @since 7.9.5
+	 * @param int $uid User ID.
+	 * @return bool
+	 */
+	private function _can_simulate( $uid ) {
+		if (user_can($uid, 'edit_posts')) {
+			return false;
+		}
+		if (is_multisite()) {
+			foreach (get_blogs_of_user($uid, true) as $blog) {
+				switch_to_blog($blog->userblog_id);
+				$can_edit = user_can($uid, 'edit_posts');
+				restore_current_blog();
+				if ($can_edit) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Get a security hash
 	 *
 	 * @since  3.3
 	 */
 	public function get_hash( $uid ) {
 		// Check if this user has editor access or not
-		if (user_can($uid, 'edit_posts')) {
+		if (!$this->_can_simulate($uid)) {
 			self::debug('🛑 The user with id ' . $uid . ' has editor access, which is not allowed for the role simulator.');
 			return '';
 		}
@@ -774,6 +811,112 @@ class Router extends Base {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Remove Drop Query String arguments from the request before WordPress reads it.
+	 *
+	 * The server drops them from the cache key, so the page must not be generated from them either, whatever form a component reflects the URL in.
+	 *
+	 * @since 7.9.4
+	 * @return void
+	 */
+	public function drop_qs() {
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
+		if ( is_admin() || ! in_array( $method, [ 'GET', 'HEAD' ], true ) || empty( $_SERVER['REQUEST_URI'] ) ) {
+			return;
+		}
+		// Use the same option values as the cache-key rules.
+		$options  = $this->get_options();
+		$patterns = [];
+		foreach ( (array) $options[ Base::O_CACHE_DROP_QS ] as $rule ) {
+			if ( ! is_string( $rule ) ) {
+				continue;
+			}
+			$rule = trim( $rule );
+			if ( '' === $rule ) {
+				continue;
+			}
+			// CacheKeyModify uses case-sensitive names and a trailing '*' prefix.
+			$prefix     = '*' === substr( $rule, -1 );
+			$patterns[] = preg_quote( $prefix ? substr( $rule, 0, -1 ) : $rule, '/' ) . ( $prefix ? '' : '(?:=|&|\z)' );
+		}
+		if ( ! $patterns ) {
+			return;
+		}
+		// Also for a request without arguments: its cached redirect would answer the visitors that have them.
+		add_filter( 'wp_redirect', [ $this, 'keep_dropped_qs_on_redirect' ], 99 );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Raw URL kept as is; only arguments are removed.
+		$uri = explode( '?', $_SERVER['REQUEST_URI'], 2 );
+		if ( ! isset( $uri[1] ) || '' === $uri[1] ) {
+			return;
+		}
+		$pattern = '/\A(?:' . implode( '|', $patterns ) . ')/';
+		$parts   = preg_split( '/(?<=&)/', $uri[1], -1, PREG_SPLIT_NO_EMPTY );
+		$kept    = [];
+		foreach ( $parts as $part ) {
+			if ( ! preg_match( $pattern, $part ) ) {
+				$kept[] = $part;
+				continue;
+			}
+			// PHP keys `utm[x]=1` as `utm` and `utm.x` as `utm_x`, so unset the name the way PHP parsed it.
+			$name = strtr( explode( '[', urldecode( explode( '=', rtrim( $part, '&' ), 2 )[0] ), 2 )[0], ' .', '__' );
+			unset( $_GET[ $name ], $_REQUEST[ $name ] );
+			$this->_dropped_qs[] = rtrim( $part, '&' );
+		}
+		$query = implode( '', $kept );
+		if ( $query === $uri[1] ) {
+			return;
+		}
+		$query                   = rtrim( $query, '&' );
+		$_SERVER['QUERY_STRING'] = $query;
+		$_SERVER['REQUEST_URI']  = $uri[0] . ( '' !== $query ? '?' . $query : '' );
+	}
+
+	/**
+	 * Put the dropped arguments back on a same-site redirect, and never cache it.
+	 *
+	 * The dropped arguments are not in the cache key, so a cached redirect would give every visitor the first visitor's arguments, or none. Credit: tomwattsca (PR#1111).
+	 *
+	 * @since 7.9.5
+	 * @param string $location Redirect target.
+	 * @return string
+	 */
+	public function keep_dropped_qs_on_redirect( $location ) {
+		if ( ! $location || ! is_string( $location ) ) {
+			return $location;
+		}
+		// Judge the target as WordPress will send it.
+		$location = wp_sanitize_redirect( $location );
+		$parts    = wp_parse_url( $location );
+		// Same site: a relative target, or the site's own host.
+		if ( ! $location || ! $parts || ( isset( $parts['host'] ) ? ! Utility::internal( $parts['host'] ) : isset( $parts['scheme'] ) ) ) {
+			return $location;
+		}
+		Control::set_nocache_hard( 'same-site redirect with Drop Query String' );
+		// A fragment-only target inherits the whole query from the browser.
+		if ( ! $this->_dropped_qs || '#' === $location[0] ) {
+			return $location;
+		}
+		// An argument the target already sets keeps the target's value.
+		$own = [];
+		if ( isset( $parts['query'] ) ) {
+			foreach ( explode( '&', $parts['query'] ) as $part ) {
+				$own[ urldecode( explode( '=', $part, 2 )[0] ) ] = true;
+			}
+		}
+		$add = [];
+		foreach ( $this->_dropped_qs as $part ) {
+			if ( ! isset( $own[ urldecode( explode( '=', $part, 2 )[0] ) ] ) ) {
+				$add[] = $part;
+			}
+		}
+		if ( $add ) {
+			$url      = explode( '#', $location, 2 );
+			$url[0]  .= ( false === strpos( $url[0], '?' ) ? '?' : '&' ) . implode( '&', $add );
+			$location = implode( '#', $url );
+		}
+		return $location;
 	}
 
 	/**

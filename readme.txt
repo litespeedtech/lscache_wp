@@ -282,6 +282,12 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **3rd** WooCommerce: cancelling an order no longer purges unless stock is restored.
 * **Multisite** Only a network admin can purge the generated files of all sites.
 * **Purge** Purge All Hooks fired by non-admin users now purge the page cache only.
+* **Image Optimize** Uploads can no longer take the name of an image's WebP/AVIF copy.
+* **3rd** WooCommerce: stock quantity changes now follow the Product Update Interval setting.
+* **Crawler** Hardened role simulation; on multisite its Server IP and users need a network admin.
+* **Image Optimize** Fixed Send Optimization Request doing nothing when the next images were already optimized.
+* **Cache** Drop Query String arguments are kept on same-site redirects, which are no longer cached. (tomwattsca #960 PR#1111)
+* **Object Cache** Incrementing or decrementing a counter no longer removes its expiration. (brad100)
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)
