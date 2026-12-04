@@ -895,9 +895,25 @@ class Router extends Base {
 		}
 		Control::set_nocache_hard( 'same-site redirect with Drop Query String' );
 		// A fragment-only target inherits the whole query from the browser.
-		if ( $this->_dropped_qs && '#' !== $location[0] ) {
+		if ( ! $this->_dropped_qs || '#' === $location[0] ) {
+			return $location;
+		}
+		// An argument the target already sets keeps the target's value.
+		$own = [];
+		if ( isset( $parts['query'] ) ) {
+			foreach ( explode( '&', $parts['query'] ) as $part ) {
+				$own[ urldecode( explode( '=', $part, 2 )[0] ) ] = true;
+			}
+		}
+		$add = [];
+		foreach ( $this->_dropped_qs as $part ) {
+			if ( ! isset( $own[ urldecode( explode( '=', $part, 2 )[0] ) ] ) ) {
+				$add[] = $part;
+			}
+		}
+		if ( $add ) {
 			$url      = explode( '#', $location, 2 );
-			$url[0]  .= ( false === strpos( $url[0], '?' ) ? '?' : '&' ) . implode( '&', $this->_dropped_qs );
+			$url[0]  .= ( false === strpos( $url[0], '?' ) ? '?' : '&' ) . implode( '&', $add );
 			$location = implode( '#', $url );
 		}
 		return $location;
