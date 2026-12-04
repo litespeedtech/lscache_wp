@@ -33,6 +33,8 @@ class Object_Cache extends Root {
 	/**
 	 * Expiry sentinel for a counter rewrite that keeps the key's remaining lifetime. Never an int, so no caller expiry can match it.
 	 *
+	 * Only a backend that reads_ttl() can honour it; any other one stores no expiry for it and is given the seconds left instead.
+	 *
 	 * @since 7.9.5
 	 */
 	const KEEP_TTL = 'keep';
@@ -501,6 +503,17 @@ class Object_Cache extends Root {
 	}
 
 	/**
+	 * Whether the backend can report a key's remaining lifetime, so a KEEP_TTL rewrite needs no deadline stored with the value.
+	 *
+	 * @since 7.9.5
+	 *
+	 * @return bool
+	 */
+	public function reads_ttl() {
+		return 'Redis' === $this->_oc_driver;
+	}
+
+	/**
 	 * Force to connect with this setting.
 	 *
 	 * @since  1.8
@@ -830,7 +843,7 @@ class Object_Cache extends Root {
 	 *
 	 * @param string     $key    Cache key.
 	 * @param mixed      $data   Serialized payload.
-	 * @param int|string $expire TTL seconds, or KEEP_TTL to keep what is left of the key's lifetime (Redis only; Memcached cannot read it and stores no expiry).
+	 * @param int|string $expire TTL seconds, or KEEP_TTL to keep what is left of the key's lifetime (Redis only; Memcached stores no expiry for it).
 	 * @param string     $method Internal set, add or replace operation.
 	 * @return bool|string Backend acknowledgement or false.
 	 */

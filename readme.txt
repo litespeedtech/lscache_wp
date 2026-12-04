@@ -287,7 +287,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Crawler** Hardened role simulation; on multisite its Server IP and users need a network admin.
 * **Image Optimize** Fixed Send Optimization Request doing nothing when the next images were already optimized.
 * **Cache** Drop Query String arguments are kept on same-site redirects, which are no longer cached. (tomwattsca #960 PR#1111)
-* **Object Cache** Redis: incrementing or decrementing a counter no longer removes its expiration. (brad100)
+* **Object Cache** Incrementing or decrementing a counter no longer removes its expiration. (brad100)
 
 = 7.9.4 - Nov 24 2026 =
 * **Object Cache** Flush once after the backend was unreachable. (PR#1069)

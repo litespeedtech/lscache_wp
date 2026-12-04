@@ -56,6 +56,17 @@ class WP_Object_Cache {
 	private $_cache_404 = [];
 
 	/**
+	 * Deadlines of the shared values this request read or stored, by key: a Unix time, or 0 for a value without one.
+	 *
+	 * Only filled for a backend that cannot report a key's remaining lifetime. No entry means the request copy did not come from the shared value.
+	 *
+	 * @since 7.9.5
+	 * @access private
+	 * @var array
+	 */
+	private $_cache_exp = [];
+
+	/**
 	 * Total cache operations
 	 *
 	 * @since 1.8
@@ -419,11 +430,33 @@ class WP_Object_Cache {
 			return false;
 		}
 
+		// A backend that cannot report a key's remaining lifetime gets the deadline stored next to the value, so a counter rewrite can keep it.
+		$keep  = \LiteSpeed\Object_Cache::KEEP_TTL === $expire;
+		$track = $persistent && ! $this->_object_cache->reads_ttl();
+		$exp   = 0;
+		if ( $track && ! $keep ) {
+			$exp = $expire > 0 ? time() + $expire : 0;
+		} elseif ( $track ) {
+			$exp = $this->_cache_exp[ $id ] ?? 0;
+			// Without an entry the request copy never came from the shared value, which a rewrite must not replace.
+			if ( $backend && ! isset( $this->_cache_exp[ $id ] ) ) {
+				return false;
+			}
+			if ( $backend && $exp ) {
+				$expire = $exp - time();
+				if ( $expire <= 0 ) {
+					return false;
+				}
+			}
+		}
+
 		if ( is_object( $data ) ) {
 			$data = clone $data;
 		}
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Preserve the existing drop-in payload format.
-		if ( $backend && ! $this->_object_cache->$method( $id, serialize( [ 'data' => $data ] ), $expire ) ) {
+		// Only a persistent group is serialized: a request-only value may hold what cannot be (a Closure).
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Preserve the existing drop-in payload format; old readers ignore the extra field.
+		$payload = $persistent ? serialize( $exp ? [ 'data' => $data, 'exp' => $exp ] : [ 'data' => $data ] ) : null;
+		if ( $backend && ! $this->_object_cache->$method( $id, $payload, $expire ) ) {
 			// A refused refill may be an oversized value or a competing add. Never overwrite an existing runtime value.
 			if ( 'add' === $method && array_key_exists( $id, $this->_cache_404 ) && ! array_key_exists( $id, $this->_cache ) ) {
 				if ( ! $this->_object_cache->can_read( $group ) ) {
@@ -447,9 +480,14 @@ class WP_Object_Cache {
 		}
 
 		if ( $persistent ) {
-			if ( ! $backend ) {
-				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
-				$this->_object_cache->set( $id, serialize( [ 'data' => $data ] ), $expire );
+			$stored = $backend || $this->_object_cache->set( $id, $payload, $expire );
+			// Only a write the backend acknowledged makes the deadline known; a counter rewrite leaves it as it was.
+			if ( $track && ! $keep ) {
+				if ( $stored ) {
+					$this->_cache_exp[ $id ] = $exp;
+				} else {
+					unset( $this->_cache_exp[ $id ] );
+				}
 			}
 			++$this->count_set;
 		}
@@ -548,7 +586,7 @@ class WP_Object_Cache {
 				++$this->count_miss;
 			} elseif ( false !== $v || $this->_object_cache->last_get_missed() ) {
 				// Confirmed miss (or an unreadable payload): drop the stale runtime copy and cache the 404.
-				unset( $this->_cache[ $id ] );
+				unset( $this->_cache[ $id ], $this->_cache_exp[ $id ] );
 				$this->_cache_404[ $id ] = 1;
 				++$this->count_miss;
 			} elseif ( array_key_exists( $id, $this->_cache ) ) {
@@ -571,6 +609,9 @@ class WP_Object_Cache {
 		if ( $found_in_oc ) {
 			$this->_cache[ $id ] = $cache_val;
 			unset( $this->_cache_404[ $id ] );
+			if ( ! $this->_object_cache->reads_ttl() ) {
+				$this->_cache_exp[ $id ] = isset( $v['exp'] ) ? (int) $v['exp'] : 0;
+			}
 		}
 
 		++$this->cache_total;
@@ -635,7 +676,7 @@ class WP_Object_Cache {
 		$id = $this->_key( $key, $group );
 
 		if ( array_key_exists( $id, $this->_cache ) ) {
-			unset( $this->_cache[ $id ] );
+			unset( $this->_cache[ $id ], $this->_cache_exp[ $id ] );
 		}
 
 		if ( $this->_object_cache->is_non_persistent( $group ) ) {
@@ -781,6 +822,7 @@ class WP_Object_Cache {
 	public function flush_runtime() {
 		$this->_cache     = [];
 		$this->_cache_404 = [];
+		$this->_cache_exp = [];
 
 		return true;
 	}
