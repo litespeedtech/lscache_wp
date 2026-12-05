@@ -31,7 +31,7 @@ class Optimax_Pages extends Root {
 	/** Suffix of a build's asset manifest, beside its `<md5>.html`. */
 	const ASSETS_EXT = '.assets.json';
 
-	/** How long a finished page-change check stays listed, in seconds. */
+	/** How long a page-change check stays listed after its last step, in seconds. */
 	const CHECK_KEEP = 86400;
 
 	/** Most page-change checks listed; the oldest go first. */
@@ -45,6 +45,9 @@ class Optimax_Pages extends Root {
 
 	/** Seconds a build replaced by a PHP patch is kept: long enough for a request that is reading it. */
 	const PATCH_GRACE = 3600;
+
+	/** Pages whose builds past their grace period one sweep_expired() call deletes. */
+	const SWEEP_PAGES = 50;
 
 	/** How a build was made (kept in its manifest): generated, rebuilt in full, or synced by the plugin or QUIC.cloud. */
 	const ACTIONS = [ 'generated', 'rebuilt', 'synced_plugin', 'synced_qc' ];
@@ -321,6 +324,25 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
+	 * Delete the builds past their grace period of up to SWEEP_PAGES pages, as clean_expired() does for a URL saved again.
+	 *
+	 * @since 8.0
+	 * @return void
+	 */
+	public function sweep_expired() {
+		global $wpdb;
+
+		$tb  = Data::cls()->tb( 'url_file' );
+		$now = time();
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT url_id FROM `$tb` WHERE type IN (%d, %d) AND expired BETWEEN 1 AND %d LIMIT %d", self::TYPE_HTML, self::TYPE_SRC, $now, self::SWEEP_PAGES ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( ! $ids ) {
+			return;
+		}
+		$n = $this->_delete_builds( 'url_id IN (' . implode( ',', array_map( 'intval', $ids ) ) . ') AND expired BETWEEN 1 AND %d', [ $now ] );
+		self::debug( 'Swept expired OptimaX builds [pages] ' . count( $ids ) . ' [rows] ' . $n );
+	}
+
+	/**
 	 * Delete OptimaX build rows, and each file no remaining row needs (files are named by md5, so rows may share one).
 	 *
 	 * @since 8.0
@@ -348,7 +370,8 @@ class Optimax_Pages extends Root {
 		$all = wp_doing_cron() || is_admin() || defined( 'WP_CLI' );
 		foreach ( $all ? [] : $rows as $k => $f ) {
 			$manifest = self::TYPE_HTML === (int) $f['type'] ? $this->load_assets( $f['filename'] ) : null;
-			if ( $manifest && $this->_unused_assets( array_filter( [ $manifest['js'], $manifest['css'] ] ), "url_id IN ($ids) AND id NOT IN ($gone)" ) ) {
+			// A failed read keeps the build too: what its files are shared with is unknown.
+			if ( $manifest && ( $this->_unused_assets( array_filter( [ $manifest['js'], $manifest['css'] ] ), "url_id IN ($ids) AND id NOT IN ($gone)" ) || '' !== $wpdb->last_error ) ) {
 				unset( $rows[ $k ] );
 			}
 		}
@@ -356,14 +379,16 @@ class Optimax_Pages extends Root {
 			return 0;
 		}
 		$gone = implode( ',', array_map( 'intval', array_column( $rows, 'id' ) ) );
-		$wpdb->query( "DELETE FROM `$tb_file` WHERE id IN ($gone)" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- row ids as integers.
+		if ( false === $wpdb->query( "DELETE FROM `$tb_file` WHERE id IN ($gone)" ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- row ids as integers.
+			return 0;
+		}
 
 		// Each build's HTML or fingerprint file, and an HTML's asset manifest with the JS bundle and used CSS it names.
 		$dir    = $this->_ox_dir();
 		$q      = "SELECT COUNT(*) FROM `$tb_file` WHERE filename = %s AND type = %d";
 		$assets = [];
 		foreach ( $rows as $f ) {
-			if ( $wpdb->get_var( $wpdb->prepare( $q, $f['filename'], (int) $f['type'] ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
+			if ( $wpdb->get_var( $wpdb->prepare( $q, $f['filename'], (int) $f['type'] ) ) || '' !== $wpdb->last_error ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 				continue;
 			}
 			$ext = $ext_by_type[ $f['type'] ];
@@ -405,13 +430,16 @@ class Optimax_Pages extends Root {
 	 * @since 8.0
 	 * @param array  $assets File names.
 	 * @param string $where  SQL condition on the url_file table choosing the builds; no outside input.
-	 * @return array The file names none of them names.
+	 * @return array The file names none of them names; none when the read failed.
 	 */
 	private function _unused_assets( $assets, $where ) {
 		global $wpdb;
 
 		$tb    = Data::cls()->tb( 'url_file' );
 		$files = $assets ? (array) $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT filename FROM `$tb` WHERE type = %d AND $where", self::TYPE_HTML ) ) : []; // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( '' !== $wpdb->last_error ) {
+			return [];
+		}
 		foreach ( $files as $filename ) {
 			if ( ! $assets ) {
 				break;
@@ -517,9 +545,9 @@ class Optimax_Pages extends Root {
 		$this->_stop_reuse();
 		self::debug( 'All pages redesigned: ' . $why . ' [builds] ' . $n . ' [css rows] ' . $n_css );
 
-		// Cached pages still carry the old OptimaX HTML.
-		if ( $n ) {
-			Purge::purge_all( 'OptimaX: ' . $why );
+		// Cached pages still carry the old OptimaX HTML; with OptimaX off they carry none.
+		if ( $n && $this->conf( Base::O_OPTIMAX ) ) {
+			Purge::purge_all_lscache( 'OptimaX: ' . $why );
 			if ( is_admin() ) {
 				/* translators: %d: number of page versions */
 				Admin_Display::info( sprintf( _n( 'This change affects every OptimaX page: %d page version will be rebuilt on its next visit, each with a new QUIC.cloud request.', 'This change affects every OptimaX page: %d page versions will be rebuilt on their next visit, each with a new QUIC.cloud request.', $n, 'litespeed-cache' ), $n ) );
@@ -528,7 +556,7 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Delete everything OptimaX made: builds (HTML, JS bundle, used CSS copy, asset manifest) and fingerprints.
+	 * Delete everything OptimaX made: builds (HTML, JS bundle, used CSS copy, asset manifest), fingerprints and the queue.
 	 *
 	 * @since 8.0
 	 * @return void
@@ -556,8 +584,9 @@ class Optimax_Pages extends Root {
 			Data::cls()->url_file_clean( 'optimax' );
 			Data::cls()->url_file_clean( 'optimax_src' );
 			// Fingerprints and snapshots are gone, so no check can go on.
-			self::update_option( 'checks', [] );
-			self::update_option( 'changes', [] );
+			self::delete_option( 'checks' );
+			self::delete_option( 'changes' );
+			$this->clear_q( 'optimax', true );
 			if ( $blog_id ) {
 				restore_current_blog();
 			}
@@ -592,7 +621,7 @@ class Optimax_Pages extends Root {
 			[
 				'action'     => in_array( $assets['action'] ?? '', self::ACTIONS, true ) ? $assets['action'] : '',
 				'cause'      => in_array( $assets['cause'] ?? '', self::CAUSES, true ) ? $assets['cause'] : '',
-				'detail'     => is_string( $assets['detail'] ?? 0 ) ? substr( $assets['detail'], 0, 200 ) : '',
+				'detail'     => is_string( $assets['detail'] ?? 0 ) ? mb_substr( $assets['detail'], 0, 200, 'UTF-8' ) : '',
 				'nonce_miss' => ! empty( $assets['nonce_miss'] ) ? 1 : 0,
 			]
 		);
@@ -646,7 +675,7 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Served varies whose builds all expired (design changed): the newest build row of each.
+	 * Served varies whose builds all expired (design changed), one still in its grace period: the newest build row of each.
 	 *
 	 * @since 8.0
 	 * @return array Rows with `url_id`, `vary`, `file_id`.
@@ -655,8 +684,8 @@ class Optimax_Pages extends Root {
 		global $wpdb;
 
 		$tb   = Data::cls()->tb( 'url_file' );
-		$q    = "SELECT url_id, vary, MAX(id) AS file_id, MAX(webp) AS webp FROM `$tb` WHERE type = %d GROUP BY url_id, vary HAVING MIN(expired) > 0";
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( $q, self::TYPE_HTML ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
+		$q    = "SELECT url_id, vary, MAX(id) AS file_id, MAX(webp) AS webp FROM `$tb` WHERE type = %d GROUP BY url_id, vary HAVING MIN(expired) > 0 AND MAX(expired) > %d";
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( $q, self::TYPE_HTML, time() ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 		return array_filter( $rows, function ( $row ) {
 			return self::is_served_vary( $row['vary'], $row['webp'] );
 		} );
@@ -718,10 +747,18 @@ class Optimax_Pages extends Root {
 	 * Queue every vary whose design changed for a rebuild now, instead of on its next visit.
 	 *
 	 * @since 8.0
-	 * @return int Varies queued.
+	 * @return int Queue keys added, until the queue is full or cannot be saved.
 	 */
 	public function rebuild_all() {
-		return count( array_filter( array_map( [ $this, 'queue_vary' ], array_column( $this->_refresh_rows(), 'file_id' ) ) ) );
+		$n = 0;
+		foreach ( array_column( $this->_refresh_rows(), 'file_id' ) as $file_id ) {
+			$added = $this->queue_vary( $file_id );
+			if ( false === $added ) {
+				break;
+			}
+			$n += $added;
+		}
+		return $n;
 	}
 
 	/**
@@ -729,7 +766,7 @@ class Optimax_Pages extends Root {
 	 *
 	 * @since 8.0
 	 * @param int $file_id An `optimax` build row id.
-	 * @return string|false The queue key.
+	 * @return int|false Queue keys added (0: its URL cannot be restored, or it is already queued); false when the queue is full or could not be saved.
 	 */
 	public function queue_vary( $file_id ) {
 		global $wpdb;
@@ -740,11 +777,11 @@ class Optimax_Pages extends Root {
 		$row     = $wpdb->get_row( $wpdb->prepare( $q, (int) $file_id, self::TYPE_HTML ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 		$url     = $row ? $this->_row_url( $row['url'], $row['url_id'], $row['vary'] ) : '';
 		if ( '' === $url ) {
-			return false;
+			return 0;
 		}
 
 		// The stored vary is already in its 32-char-at-most form, so this is the key serve() would build.
-		$item    = [
+		$item  = [
 			'url'        => apply_filters( 'litespeed_optimax_url', $url ),
 			'is_mobile'  => (bool) $row['mobile'],
 			'is_nextgen' => $row['webp'] ? $this->cls( 'Media' )->webp_support( true ) : '',
@@ -752,14 +789,26 @@ class Optimax_Pages extends Root {
 			'url_tag'    => $url,
 			'why'        => 'bulk',
 		];
-		$queue   = Optimax::cls()->load_queue( 'optimax' );
-		$queue_k = $this->add_varies( $queue, $item, Optimax::cls()->max_queue_size() );
-		if ( $queue_k ) {
-			$this->save_queue( 'optimax', $queue );
+		$queue = Optimax::cls()->load_queue( 'optimax' );
+		$max   = Optimax::cls()->max_queue_size();
+		// Checked here: add_varies() reports a full queue only for a key not yet in it.
+		if ( count( $queue ) >= $max ) {
+			self::debug( 'Queue is full - ' . $max );
+			return false;
+		}
+		$before = count( $queue );
+		$this->add_varies( $queue, $item, $max );
+		$added = count( $queue ) - $before;
+		if ( ! $added ) {
+			return 0;
+		}
+		if ( ! $this->save_queue( 'optimax', $queue ) ) {
+			Admin_Display::error( __( 'The OptimaX queue could not be saved.', 'litespeed-cache' ) );
+			return false;
 		}
 		self::debug( 'Re-queued from build row [file_id] ' . (int) $file_id );
 
-		return $queue_k;
+		return $added;
 	}
 
 	/**
@@ -1282,7 +1331,7 @@ class Optimax_Pages extends Root {
 			'mobile'  => (int) $groups['mobile'],
 			'nextgen' => (int) $groups['nextgen'],
 			'stage'   => $stage,
-			'what'    => '' !== $what ? substr( $what, 0, 200 ) : ( $open['what'] ?? '' ),
+			'what'    => '' !== $what ? mb_substr( $what, 0, 200, 'UTF-8' ) : ( $open['what'] ?? '' ),
 			'since'   => empty( $open['since'] ) ? $now : (int) $open['since'],
 			'at'      => $now,
 		];
@@ -1314,7 +1363,7 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Page-change checks under way, and those finished in the last CHECK_KEEP, newest first.
+	 * Page-change checks, under way or finished, whose last step is within CHECK_KEEP, newest first.
 	 *
 	 * @since 8.0
 	 * @return array check_key() => `url`, `mobile`, `nextgen`, `stage`, `what`, `since`, `at` and, once finished, `done`.
@@ -1353,14 +1402,14 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * The stored checks, without those finished more than CHECK_KEEP ago.
+	 * The stored checks, without those whose last step is more than CHECK_KEEP ago, finished or not.
 	 *
 	 * @return array
 	 */
 	private function _load_checks() {
 		$cutoff = time() - self::CHECK_KEEP;
 		return array_filter( (array) self::get_option( 'checks', [] ), function ( $check ) use ( $cutoff ) {
-			return is_array( $check ) && isset( $check['url'], $check['stage'], $check['at'] ) && ( empty( $check['done'] ) || $check['at'] > $cutoff );
+			return is_array( $check ) && isset( $check['url'], $check['stage'], $check['at'] ) && $check['at'] > $cutoff;
 		} );
 	}
 
@@ -1377,6 +1426,8 @@ class Optimax_Pages extends Root {
 			} );
 			$checks = array_slice( $checks, 0, self::CHECK_MAX, true );
 		}
-		self::update_option( 'checks', $checks );
+		// As self::update_option() stores it, with autoload off: read on a page change and on the OptimaX page only.
+		$encoded = \json_encode( $checks ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		update_option( self::name( 'checks' ), false === $encoded ? $checks : $encoded, false );
 	}
 }

@@ -410,7 +410,6 @@ class Purge extends Base {
 		do_action( 'litespeed_purged_all_optimax' );
 
 		$this->cls( 'Optimax_Pages' )->purge_builds();
-		$this->clear_q( 'optimax', true );
 
 		if ( ! $silence ) {
 			$msg = __( 'Cleaned all Optimax files.', 'litespeed-cache' );

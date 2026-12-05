@@ -185,14 +185,20 @@ abstract class Root {
 	 *
 	 * @since  4.1
 	 * @since  4.3 Elevated to root.cls
+	 * @return bool Whether the file was written.
 	 */
 	public function save_queue( $type, $list ) {
 		$filepath_prefix = $this->_build_filepath_prefix($type);
 		$static_path     = LITESPEED_STATIC_DIR . $filepath_prefix . '.litespeed_conf.dat';
 
 		$data = \json_encode($list);
+		// An OptimaX queue that cannot be encoded keeps its old file: an empty one would read back as an empty queue.
+		if (false === $data && 'optimax' === $type) {
+			self::debugErr('Queue not saved: JSON encoding failed [type] ' . $type);
+			return false;
+		}
 
-		File::save($static_path, $data, true);
+		return true === File::save($static_path, $data, true);
 	}
 
 	/**

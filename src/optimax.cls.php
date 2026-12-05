@@ -117,6 +117,8 @@ class Optimax extends Cloud_Queue_Svc {
 		}
 
 		$this->_last_sent = [];
+		// Builds past their grace period go even when the queue is empty (the parent returns at once then).
+		$this->cls( 'Optimax_Pages' )->sweep_expired();
 		parent::_cron_handler( $keep_going );
 		// A run started by hand that QUIC.cloud asked to wait: say so; a cron run only logs it.
 		$wait = (int) ( $this->_summary[ $this->_next_run_after_key() ] ?? 0 ) - time();
@@ -1342,7 +1344,7 @@ class Optimax extends Cloud_Queue_Svc {
 			'sync'       => 'sync' === $why ? 1 : 0,
 			'queued_at'  => time(),
 			'why'        => $why,
-			'why_detail' => substr( (string) $why_detail, 0, 200 ),
+			'why_detail' => mb_substr( (string) $why_detail, 0, 200, 'UTF-8' ),
 		];
 		$this->_queue = $this->load_queue( 'optimax' );
 		$before       = $this->_queue;
@@ -1366,7 +1368,10 @@ class Optimax extends Cloud_Queue_Svc {
 		}
 		// A queued vary is asked for again by every uncached render: the queue is saved only when this one changed it.
 		if ( $this->_queue !== $before ) {
-			$this->save_queue( 'optimax', $this->_queue );
+			// Not saved is not queued: a caller must not expire the build for it.
+			if ( ! $this->save_queue( 'optimax', $this->_queue ) ) {
+				return false;
+			}
 			$did = null === $row ? 'Added' : ( $this->_queue[ $queue_k ] !== $row ? 'Updated' : 'Added the other device of' );
 			self::debug( $did . ' Optimax queue item [why] ' . $why . ' [request] ' . substr( hash( 'sha256', $queue_k ), 0, 12 ) );
 		}
@@ -1457,7 +1462,7 @@ class Optimax extends Cloud_Queue_Svc {
 			$where = ( count( $old['lines'] ) - count( $now['lines'] ) ) . ' line(s) removed at the end';
 			foreach ( $now['lines'] as $i => $hash ) {
 				if ( ! isset( $old['lines'][ $i ] ) || $old['lines'][ $i ] !== $hash ) {
-					$where = 'at line ' . $i . ': ' . substr( $now['skel'][ $i ], 0, 300 );
+					$where = 'at line ' . $i . ': ' . mb_substr( $now['skel'][ $i ], 0, 300, 'UTF-8' );
 					break;
 				}
 			}

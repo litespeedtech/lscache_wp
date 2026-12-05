@@ -246,7 +246,7 @@ class Optimax_Sync {
 		foreach ( $old as $i => $item ) {
 			if ( $item !== $now[ $i ] && self::sig( $item ) !== self::sig( $now[ $i ] ) ) {
 				// The new value only: this goes into the build's public manifest, and the old one may be what an edit removed.
-				return $item[0] . ' => ' . substr( (string) $now[ $i ][1], 0, 80 );
+				return $item[0] . ' => ' . mb_substr( (string) $now[ $i ][1], 0, 80, 'UTF-8' );
 			}
 		}
 		return null;

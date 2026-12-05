@@ -19,8 +19,12 @@ $ox_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_OPTIMAX );
 $ox_on          = (bool) $this->conf( Base::O_OPTIMAX );
 $ox_cron        = (bool) $this->conf( Base::O_OPTIMAX_CRON );
 $wp_cron_off    = defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON;
-$ox_stats       = $this->cls( 'Optimax_Pages' )->stats();
-$nextgen_title  = $this->cls( 'Media' )->next_gen_image_title();
+if ( $ox_on ) {
+	// One batch per view, so builds past their grace period still go with the cron off and the queue empty.
+	$this->cls( 'Optimax_Pages' )->sweep_expired();
+}
+$ox_stats      = $this->cls( 'Optimax_Pages' )->stats();
+$nextgen_title = $this->cls( 'Media' )->next_gen_image_title();
 
 // Recommended settings that are off, as links.
 $ox_tips = [];
