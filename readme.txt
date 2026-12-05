@@ -265,6 +265,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 
 = 8.0 - Coming soon 2026 =
 * 🌱**OptiMax** OptiMax to maximize the page score.
+* **Cloud** Queue services now pause instead of dropping unsent items while an earlier request is unfinished.
 
 = 7.9.5 - Coming soon 2026 =
 * **Page Optimize** Fixed a duplicate key database error on long URLs. (oblivyoung)

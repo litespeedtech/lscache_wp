@@ -973,6 +973,10 @@ class Optimax extends Cloud_Queue_Svc {
 		if ( $has_value && ! apply_filters( 'litespeed_optimax_queue_vary_cookies', false ) ) {
 			return self::_skip( 'OX bypassed: custom vary cookie value', $log );
 		}
+		// A default vary entry (a currency picked by cookie or session): QUIC.cloud renders without cookies, so its build would not be this visitor's page.
+		if ( apply_filters( 'litespeed_vary', [] ) ) {
+			return self::_skip( 'OX bypassed: default vary entry', $log );
+		}
 
 		// A commenter's render carries their name, email and pending comment. LSCache caches it under its own vary, which the one above leaves out.
 		if ( 'commenter' === Vary::has_vary() ) {
@@ -1162,7 +1166,7 @@ class Optimax extends Cloud_Queue_Svc {
 					$html = $this->_sync( $html, $buffer, $url_tag, $vary );
 				}
 				if ( false === $html ) {
-					// A crawler or cron request queues nothing: the build stays until a visitor's request shows the change.
+					// A cron request queues nothing: the build stays until a page view shows the change.
 					if ( ! self::_can_queue() ) {
 						return false;
 					}
@@ -1377,7 +1381,7 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * Whether this request may queue a page: a page view, not a cron or crawler request.
+	 * Whether this request may queue a page: a page view or a crawler's, not a cron request.
 	 *
 	 * @since 8.0
 	 * @return bool
@@ -1386,12 +1390,6 @@ class Optimax extends Cloud_Queue_Svc {
 		// A cron request is not a page view: never queue its URL.
 		if ( wp_doing_cron() ) {
 			return self::_skip( 'Queue bypassed: doing cron' );
-		}
-
-		// The LiteSpeed crawler warms the cache: it would put the whole site in the queue at once.
-		$ua = isset( $_SERVER['HTTP_USER_AGENT'] ) ? (string) wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		if ( false !== strpos( $ua, Crawler::FAST_USER_AGENT ) || false !== strpos( $ua, Crawler::USER_AGENT ) ) {
-			return self::_skip( 'Not queued: crawler request' );
 		}
 
 		return true;
@@ -1600,7 +1598,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * @return false As _sync() returns it.
 	 */
 	private function _to_qc( $url_tag, $vary, $what ) {
-		// A crawler or cron request queues nothing, so there is no check to note.
+		// A cron request queues nothing, so there is no check to note.
 		if ( ! self::_can_queue() ) {
 			return false;
 		}
@@ -1904,7 +1902,9 @@ class Optimax extends Cloud_Queue_Svc {
 		// Only into this site's uploads: never another subsite's files or a theme's.
 		$uploads = wp_upload_dir();
 		$root    = ! empty( $uploads['basedir'] ) ? File::bind_root( $uploads['basedir'] ) : false;
-		return $local && $root && $root[0] === $local[1][0] ? [ $local[0], $local[1], false ] : false;
+		// The main site's uploads hold every subsite's `sites/<id>/`.
+		$subsite = is_multisite() && is_main_network() && is_main_site() && $local && $root && preg_match( '~^/sites/\d+/~', substr( $local[0], strlen( $root[0] ) ) );
+		return $local && $root && $root[0] === $local[1][0] && ! $subsite ? [ $local[0], $local[1], false ] : false;
 	}
 
 	/**
