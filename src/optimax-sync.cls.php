@@ -380,8 +380,8 @@ class Optimax_Sync {
 			$cands = $found[ $type ][ $key ] ?? [];
 			$olds  = $seen[ $type ][ $key ];
 			if ( count( $cands ) !== count( $olds ) ) {
-				// A meta tag or JSON-LD price OptimaX dropped is not on the page: skipped.
-				if ( self::TYPE_META === $type || self::TYPE_JSON === $type ) {
+				// A meta tag or JSON-LD price OptimaX dropped is not on the page: skipped. A price kept in fewer copies is refused.
+				if ( self::TYPE_META === $type || ( self::TYPE_JSON === $type && ! $cands ) ) {
 					continue;
 				}
 				self::$why = $type . ' ' . substr( $key, 0, 120 ) . ': ' . count( $cands ) . ' in OptimaX HTML, ' . count( $olds ) . ' in the page';
@@ -756,14 +756,14 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * Mask `uniqid()` tokens (13 hex digits), which change on every render, and the ignored nonces.
+	 * Mask `uniqid()` tokens (13 hex digits, `more_entropy` adds `d.dddddddd`), which change on every render, and the ignored nonces.
 	 *
 	 * @since 8.0
 	 * @param string $val Attribute value or inline CSS.
 	 * @return string
 	 */
 	private static function mask( $val ) {
-		return preg_replace( '~(?<![0-9a-f])[0-9a-f]{13}(?![0-9a-f])~i', '#', self::unnonce( $val ) );
+		return preg_replace( '~(?<![0-9a-f])[0-9a-f]{13}(?:[0-9]\.[0-9]{8})?(?![0-9a-f])~i', '#', self::unnonce( $val ) );
 	}
 
 	/**
@@ -1507,7 +1507,7 @@ class Optimax_Sync {
 	 * @return array List of [ lowercased name, raw value ].
 	 */
 	private static function raw_attrs( $tag ) {
-		$tag = preg_replace( '~^<[^\s/>]+|/?>$~', '', $tag );
+		$tag = preg_replace( '~^<[^\s/>]+|>$~', '', $tag );
 		preg_match_all( self::RE_ATTR, (string) $tag, $matches, PREG_SET_ORDER );
 
 		$out = [];
