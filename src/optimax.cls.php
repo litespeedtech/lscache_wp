@@ -30,9 +30,6 @@ class Optimax extends Cloud_Queue_Svc {
 	/** Img_Optm `_summary` key counting the images OptimaX builds saved; Destroy clears it, Soft Reset keeps it. */
 	const SUMMARY_OX_IMGS = 'ox_imgs';
 
-	/** Times a build that arrived but could not be stored is asked for again before its page is dropped. */
-	const MAX_RETRIES = 3;
-
 	/** Settings OptimaX turns on while it is on (Mobile Cache stays the owner's choice). */
 	const REQUIRED = [ self::O_CACHE, self::O_CACHE_BROWSER, self::O_MEDIA_ADD_MISSING_SIZES ];
 
@@ -89,13 +86,6 @@ class Optimax extends Cloud_Queue_Svc {
 	private $_sheets = [];
 
 	/**
-	 * Queue items of this cron run whose build arrived but was not stored: queue key => item, put back by _cron_handler().
-	 *
-	 * @var array
-	 */
-	private $_retry = [];
-
-	/**
 	 * The queue item this cron run sent last: queue key => item.
 	 *
 	 * @var array
@@ -103,9 +93,7 @@ class Optimax extends Cloud_Queue_Svc {
 	private $_last_sent = [];
 
 	/**
-	 * Runs the queue, then puts back the pages whose build could not be stored and the pages QUIC.cloud was unavailable for.
-	 *
-	 * A page whose build arrived but could not be stored goes back in the queue, MAX_RETRIES times at most. A 503 also puts the page back and the queue waits, longer after each 503 in a row. Any other failure is dropped.
+	 * Runs the queue, one run at a time. A failed result drops its page; a request that did not leave stays queued.
 	 *
 	 * @since 8.0
 	 * @param bool $keep_going Process the whole queue when true.
@@ -128,49 +116,15 @@ class Optimax extends Cloud_Queue_Svc {
 			}
 		}
 
-		$this->_retry     = [];
 		$this->_last_sent = [];
-		$down             = [];
-		$on_503           = function ( $service ) use ( &$down ) {
-			if ( Cloud::SVC_OPTIMAX === $service ) {
-				$down += $this->_last_sent;
-				// The service's own cool-down: the rest of this run is not sent to a service that is down.
-				Cloud::save_summary( [ 'ttl.' . Cloud::SVC_OPTIMAX => time() + 15 * MINUTE_IN_SECONDS ] );
-			}
-		};
-		add_action( 'litespeed_cloud_503', $on_503 );
 		parent::_cron_handler( $keep_going );
-		remove_action( 'litespeed_cloud_503', $on_503 );
-		if ( $this->_retry ) {
-			self::debug( 'Build not stored; back in the queue for another try, ' . self::MAX_RETRIES . ' at most [k] ' . implode( ', ', array_keys( $this->_retry ) ) );
-			$this->save_queue( 'optimax', $this->load_queue( 'optimax' ) + $this->_retry );
-		}
-		if ( $down ) {
-			// 15 minutes, doubled per 503 in a row, 4 hours at most.
-			$in_a_row = (int) ( $this->_summary['ox_503'] ?? 0 );
-			$wait     = min( 15 * MINUTE_IN_SECONDS * pow( 2, min( $in_a_row, 4 ) ), 4 * HOUR_IN_SECONDS );
-
-			self::save_summary( [
-				'ox_503'                      => $in_a_row + 1,
-				$this->_next_run_after_key() => time() + $wait,
-			] );
-			self::debug( 'QUIC.cloud unavailable (503); kept in the queue, next try in ' . $wait . ' seconds [k] ' . implode( ', ', array_keys( $down ) ) );
-			$this->save_queue( 'optimax', $this->load_queue( 'optimax' ) + $down );
-			if ( ! wp_doing_cron() ) {
-				/* translators: %s: a time span, e.g. "15 mins" */
-				Admin_Display::info( sprintf( __( 'QUIC.cloud is temporarily unavailable. The OptimaX queue stopped and will try again in %s.', 'litespeed-cache' ), human_time_diff( time(), time() + $wait ) ) );
-			}
-		} elseif ( $this->_last_sent && ! empty( $this->_summary['ox_503'] ) ) {
-			unset( $this->_summary['ox_503'] );
-			self::save_summary();
-		}
 		// A run started by hand that QUIC.cloud asked to wait: say so; a cron run only logs it.
 		$wait = (int) ( $this->_summary[ $this->_next_run_after_key() ] ?? 0 ) - time();
-		if ( $wait > 0 && ! $down && ! wp_doing_cron() ) {
+		if ( $wait > 0 && ! wp_doing_cron() ) {
 			/* translators: %s: a time span, e.g. "20 seconds" */
 			Admin_Display::info( sprintf( __( 'QUIC.cloud asked OptimaX to wait %s before its next request.', 'litespeed-cache' ), human_time_diff( time(), time() + $wait ) ) );
 		}
-		// A request QUIC.cloud did not take (try later, its cool-down) is still queued: a later render replaces its kept render again.
+		// A request QUIC.cloud did not take (try later, its cool-down, an unfinished earlier request) is still queued: a later render replaces its kept render again.
 		$queue = $this->_last_sent ? $this->load_queue( 'optimax' ) : [];
 		foreach ( array_keys( $this->_last_sent ) as $queue_k ) {
 			if ( isset( $queue[ $queue_k ]['sent'] ) ) {
@@ -607,11 +561,6 @@ class Optimax extends Cloud_Queue_Svc {
 			return self::_bail( 'Not sent: file URL [url] ' . $v['url'] );
 		}
 
-		// Its last try died while storing the build (_save_result() counts each try in the queue).
-		if ( (int) ( $v['retries'] ?? 0 ) > self::MAX_RETRIES ) {
-			return self::_bail( 'Not sent: no tries left [k] ' . $queue_k );
-		}
-
 		// Last: a row queued under another Next-Gen Image Format setting would be kept under a vary nobody is served.
 		return '' !== $queue_k && '' !== $v['url'] && '' !== $v['url_tag'] &&
 			( empty( $v['is_nextgen'] ) || in_array( $v['is_nextgen'], [ 'webp', 'avif' ], true ) ) &&
@@ -773,17 +722,6 @@ class Optimax extends Cloud_Queue_Svc {
 		if ( isset( $ox['level'] ) && is_string( $ox['level'] ) && preg_match( '/^[a-z][a-z-]{0,31}\z/', $ox['level'] ) ) {
 			self::debug( 'level ' . $ox['level'] . ' [k] ' . $queue_k );
 		}
-		// From here a failure is a file that could not be pulled or written: the page is retried (see _cron_handler()) until stored.
-		$retries = (int) ( $v['retries'] ?? 0 ) + 1;
-		if ( $retries <= self::MAX_RETRIES ) {
-			$this->_retry[ $queue_k ] = [ 'retries' => $retries ] + $v;
-		}
-		// Counted in the queue file now: a run that dies below leaves the item there, to be sent again.
-		$queue = $this->load_queue( 'optimax' );
-		if ( isset( $queue[ $queue_k ] ) ) {
-			$queue[ $queue_k ]['retries'] = $retries;
-			$this->save_queue( 'optimax', $queue );
-		}
 		if ( ! $this->_save_sidecars( $ox, $assets, $queue_k ) ) {
 			return false;
 		}
@@ -807,7 +745,6 @@ class Optimax extends Cloud_Queue_Svc {
 		if ( ! $this->_save_con( $ox['html'], $assets, $queue_k, $is_mobile, $is_nextgen, $v, ! empty( $ox['synced'] ) ) ) {
 			return false;
 		}
-		unset( $this->_retry[ $queue_k ] );
 
 		// Count the build's images in Image Optimization's summary.
 		if ( $imgs['count'] ) {

@@ -163,7 +163,8 @@ trait Cloud_Request {
 						Admin_Display::error( [ 'cloud_trylater' => $msg ] );
 					}
 
-					return false;
+					// A queue service pauses its run instead of dropping every remaining item unsent.
+					return in_array( $service_tag, self::$_queue_svc_set, true ) ? 'svc_hot' : false;
 				}
 			} else {
 				// May fail to store to db if db is oc cached/dead/locked/readonly. Need to store to file to prevent from duplicate calls
@@ -173,7 +174,7 @@ trait Cloud_Request {
 					$expired      = (int) $last_request + $expiration_req * 10 - time();
 					if ( $expired > 0 ) {
 						self::debug( '❌ try [' . $service_tag . '] after ' . $expired . ' seconds' );
-						return false;
+						return in_array( $service_tag, self::$_queue_svc_set, true ) ? 'svc_hot' : false;
 					}
 				}
 				// For ver check, additional check to prevent frequent calls as old DB ver may be cached
@@ -437,9 +438,6 @@ trait Cloud_Request {
 			// Force redetect node
 			self::debugErr( 'Node error, redetecting node [svc] ' . $service );
 			$this->detect_cloud( $service, true );
-
-			// A passing fault on QUIC.cloud's side, not a refusal: a caller may keep its work for later.
-			do_action( 'litespeed_cloud_503', $service );
 
 			return false;
 		}
