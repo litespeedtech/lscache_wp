@@ -62,9 +62,9 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 				<span class="litespeed-desc"><?php /* translators: %d: number of page versions (desktop, mobile, next-gen) */ echo esc_html( sprintf( _n( '(%d version)', '(%d versions)', $ox_stats['varies'], 'litespeed-cache' ), $ox_stats['varies'] ) ); ?></span>
 			</p>
 			<p>
-				<?php esc_html_e( 'Pages to rebuild after a design change', 'litespeed-cache' ); ?>: <code><?php echo esc_html( $ox_stats['refresh'] ); ?></code>
+				<?php esc_html_e( 'Page versions to rebuild after a design change', 'litespeed-cache' ); ?>: <code><?php echo esc_html( $ox_stats['refresh'] ); ?></code>
 				<?php if ( $ox_stats['refresh'] ) : ?>
-					<a href="<?php echo esc_url( Utility::build_url( Router::ACTION_OPTIMAX, Optimax::TYPE_REBUILD ) ); ?>" class="button button-small litespeed-left10"><?php esc_html_e( 'Rebuild now', 'litespeed-cache' ); ?></a>
+					<a href="<?php echo esc_url( Utility::build_url( Router::ACTION_OPTIMAX, Optimax::TYPE_REBUILD ) ); ?>" class="button button-small litespeed-left10" data-litespeed-cfm="<?php esc_attr_e( 'Queue every page version whose design changed for a new OptimaX build now? Each build is a QUIC.cloud request.', 'litespeed-cache' ); ?>"><?php esc_html_e( 'Rebuild now', 'litespeed-cache' ); ?></a>
 					<br /><span class="litespeed-desc"><?php esc_html_e( 'Each is also queued again on its next visit. Visitors get it without OptimaX until it is rebuilt.', 'litespeed-cache' ); ?></span>
 				<?php endif; ?>
 			</p>
@@ -214,7 +214,7 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 					<p><?php esc_html_e( 'Last Request Cost', 'litespeed-cache' ); ?>: <code><?php echo esc_html( ! empty( $summary['last_took_ms_optimax'] ) ? number_format( $summary['last_took_ms_optimax'] / 1000, 2 ) : $summary['last_spent_optimax'] ); ?>s</code></p>
 				<?php endif; ?>
 				<?php if ( $closest_server ) : ?>
-					<p><?php esc_html_e( 'Cloud Server', 'litespeed-cache' ); ?>: <a class='litespeed-redetect' href="<?php echo esc_url( Utility::build_url( Router::ACTION_CLOUD, Cloud::TYPE_REDETECT_CLOUD, false, null, array( 'svc' => Cloud::SVC_OPTIMAX ) ) ); ?>" data-balloon-pos="up" data-balloon-break aria-label="<?php printf( esc_attr__( 'Current closest Cloud server is %s. Click to redetect.', 'litespeed-cache' ), esc_attr( $closest_server ) ); ?>"><i class='litespeed-quic-icon'></i> <?php esc_html_e( 'Redetect', 'litespeed-cache' ); ?></a></p>
+					<p><?php esc_html_e( 'Cloud Server', 'litespeed-cache' ); ?>: <a class='litespeed-redetect' href="<?php echo esc_url( Utility::build_url( Router::ACTION_CLOUD, Cloud::TYPE_REDETECT_CLOUD, false, null, [ 'svc' => Cloud::SVC_OPTIMAX ] ) ); ?>" data-balloon-pos="up" data-balloon-break aria-label="<?php printf( esc_attr__( 'Current closest Cloud server is %s. Click to redetect.', 'litespeed-cache' ), esc_attr( $closest_server ) ); ?>" data-litespeed-cfm="<?php esc_attr_e( 'Are you sure you want to redetect the closest cloud server for this service?', 'litespeed-cache' ); ?>"><i class='litespeed-quic-icon'></i> <?php esc_html_e( 'Redetect', 'litespeed-cache' ); ?></a></p>
 				<?php endif; ?>
 			</div>
 		</div>

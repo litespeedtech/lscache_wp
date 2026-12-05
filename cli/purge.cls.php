@@ -87,11 +87,11 @@ class Purge {
 	}
 
 	/**
-	 * Clears all OptimaX data: optimized pages, JS bundles, URL mappings and the queue.
+	 * Clears this site's OptimaX data: optimized pages, JS bundles, URL mappings and the queue. On multisite, the site given by `--url`.
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     # Clear everything OptimaX has stored.
+	 *     # Clear everything OptimaX has stored for this site.
 	 *     $ wp litespeed-purge optimax
 	 *
 	 * @since 8.0
@@ -99,6 +99,7 @@ class Purge {
 	public function optimax() {
 		// Fully qualified: inside this namespace a bare Purge is this CLI class.
 		\LiteSpeed\Purge::purge_all_optimax();
+		$this->kick_or_fail();
 
 		WP_CLI::success( __( 'Cleared all OptimaX data.', 'litespeed-cache' ) );
 	}

@@ -793,7 +793,14 @@ class Conf extends Base {
 		}
 
 		// Handle purge if setting changed
-		if ( $this->conf( $id ) !== $val ) {
+		$was = $this->conf( $id );
+		$now = $val;
+		// A setting OptimaX forces on is compared as the mode in effect (define_cache()): an OFF reads as ON.
+		if ( $this->conf( self::O_OPTIMAX ) && in_array( $id, Optimax::REQUIRED, true ) ) {
+			$was = $was ? (int) $was : 1;
+			$now = $now ? (int) $now : 1;
+		}
+		if ( $was !== $now ) {
 			$this->_updated_ids[] = $id;
 
 			// Check if need to fire a purge or not (Here has to stay inside `update()` bcos need comparing old value)
