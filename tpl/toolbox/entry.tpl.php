@@ -12,15 +12,15 @@ namespace LiteSpeed;
 
 defined( 'WPINC' ) || exit;
 
-$menu_list = array(
+$menu_list = [
 	'purge' => esc_html__( 'Purge', 'litespeed-cache' ),
-);
+];
 
 if ( ! $this->_is_network_admin ) {
 	$menu_list['import_export'] = esc_html__( 'Import / Export', 'litespeed-cache' );
 }
 
-if ( ! $this->_is_multisite || $this->_is_network_admin ) {
+if ( ( ! $this->_is_multisite || $this->_is_network_admin ) && ( ! defined( 'LITESPEED_DISABLE_HTACCESS_VIEWER' ) || ! LITESPEED_DISABLE_HTACCESS_VIEWER ) ) {
 	$menu_list['edit_htaccess'] = esc_html__( 'View .htaccess', 'litespeed-cache' );
 }
 

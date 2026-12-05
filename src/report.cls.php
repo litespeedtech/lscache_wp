@@ -243,6 +243,10 @@ class Report extends Base {
 			return $buf;
 		}
 
+		if ( defined( 'LITESPEED_DISABLE_HTACCESS_VIEWER' ) && LITESPEED_DISABLE_HTACCESS_VIEWER ) {
+			return $buf . ".htaccess contents omitted by LITESPEED_DISABLE_HTACCESS_VIEWER.\n";
+		}
+
 		foreach ($htaccess_paths as $path) {
 			if (!file_exists($path) || !is_readable($path)) {
 				$buf .= $path . " does not exist or is not readable.\n";
