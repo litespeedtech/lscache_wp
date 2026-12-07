@@ -249,6 +249,7 @@ For more detailed information about crawler setup, please see [the Crawler docum
 * Elementor
 * WS Form
 * WP Statistics
+* [CookieYes](https://wordpress.org/plugins/cookie-law-info/)
 
 The vast majority of plugins and themes are compatible with LiteSpeed Cache. The most up-to-date compatibility information can be found [in our documentation](https://docs.litespeedtech.com/lscache/lscwp/thirdparty/)
 
