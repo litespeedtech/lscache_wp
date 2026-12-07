@@ -24,16 +24,13 @@ class Optimax extends Cloud_Queue_Svc {
 	const TYPE_REBUILD  = 'rebuild';
 	const TYPE_RUN_CRON = 'run_cron';
 
-	/** Seconds a build is used before it is rebuilt (filter `litespeed_optimax_ttl`; 0: never). */
-	const TTL = WEEK_IN_SECONDS;
-
 	/** Img_Optm `_summary` key counting the images OptimaX builds saved; Destroy clears it, Soft Reset keeps it. */
 	const SUMMARY_OX_IMGS = 'ox_imgs';
 
 	/** Settings OptimaX turns on while it is on (Mobile Cache stays the owner's choice). */
 	const REQUIRED = [ self::O_CACHE, self::O_CACHE_BROWSER, self::O_MEDIA_ADD_MISSING_SIZES ];
 
-	/** The latest nonce ticks a build's nonces are looked up in, besides the ticks it was stored in (_fresh_nonces()). */
+	/** The latest nonce ticks a build value missing from its nonce map is looked up in, besides the ticks the build was stored in (_fresh_nonces()). */
 	const NONCE_TICKS = 100;
 
 	/**
@@ -209,16 +206,35 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
+	 * This render's nonce values with their actions; an ESI nonce marker is no value.
+	 *
+	 * @since 8.0
+	 * @return array Nonce value => action.
+	 */
+	private static function _render_nonces() {
+		$map = [];
+		foreach ( self::$_nonces + self::$_esi_nonces as $key => $action ) {
+			$nonce = (string) wp_create_nonce( $action );
+			if ( preg_match( '/^[0-9a-f]{10}$/', $nonce ) ) {
+				$map[ $nonce ] = (string) $key;
+			}
+		}
+		return $map;
+	}
+
+	/**
 	 * Refresh a build's nonces: it holds those of QUIC.cloud's fetch, or of a later PHP patch or sync, which expire.
 	 * Each is swapped for this render's value for its action: the current nonce, or the marker that becomes an ESI nonce block.
+	 * A value in the build's nonce map is swapped at any age; any other is looked up by nonce tick, and what is found is added to the map.
 	 *
 	 * @since 8.0
 	 * @param string $html   Stored OptimaX HTML.
 	 * @param string $buffer This render.
 	 * @param int    $stored When the build was stored.
+	 * @param array  $map    The build's nonce map (Optimax_Pages::save_assets()).
 	 * @return string|false False: an ESI nonce this render prints is not in the build, so it cannot be refreshed.
 	 */
-	private function _fresh_nonces( $html, $buffer, $stored ) {
+	private function _fresh_nonces( $html, $buffer, $stored, $map ) {
 		// The build's nonce-shaped values, read once: only those are looked up.
 		preg_match_all( '/(?<![0-9a-f])[0-9a-f]{10}(?![0-9a-f])/', $html, $m );
 		$found = array_flip( $m[0] );
@@ -226,7 +242,17 @@ class Optimax extends Cloud_Queue_Svc {
 		$actions = self::$_nonces + self::$_esi_nonces;
 		$swap    = [];
 		$hit     = [];
-		foreach ( $found ? $actions : [] as $key => $action ) {
+		// Mapped values: only for an action this render has, as before (serve() checked its visitor has no nonces of their own).
+		foreach ( array_intersect_key( (array) $map, $found ) as $old => $action ) {
+			if ( isset( $actions[ $action ] ) ) {
+				$swap[ $old ]   = wp_create_nonce( $actions[ $action ] );
+				$hit[ $action ] = true;
+			}
+		}
+
+		$unmapped = array_diff_key( $found, (array) $map );
+		$learned  = [];
+		foreach ( $unmapped ? $actions : [] as $key => $action ) {
 			$half = (int) apply_filters( 'nonce_life', DAY_IN_SECONDS, $action ) / 2;
 			if ( $half <= 0 ) {
 				continue;
@@ -241,13 +267,18 @@ class Optimax extends Cloud_Queue_Svc {
 			}
 			foreach ( $ticks as $tick ) {
 				$old = substr( wp_hash( $tick . '|' . $action . '|0|', 'nonce' ), -12, 10 );
-				if ( isset( $found[ $old ] ) ) {
-					$swap[ $old ] = wp_create_nonce( $action );
-					$hit[ $key ]  = true;
+				if ( isset( $unmapped[ $old ] ) ) {
+					$swap[ $old ]    = wp_create_nonce( $action );
+					$hit[ $key ]     = true;
+					$learned[ $old ] = $key;
 				}
 			}
 		}
 		self::debug2( 'Nonces refreshed: ' . count( $hit ) . ' of ' . count( $actions ) . ' actions' );
+		// A build file is named by its content's md5: this HTML is that build, or the one a patch of this request just stored.
+		if ( $learned ) {
+			$this->cls( 'Optimax_Pages' )->remember_nonces( md5( $html ), $learned );
+		}
 		// An ESI nonce this render prints must be in the build: as a nonce that was swapped, or already as its marker (a PHP patch wrote it).
 		foreach ( array_diff_key( self::$_esi_nonces, $hit ) as $action ) {
 			$marker = (string) wp_create_nonce( $action );
@@ -1207,15 +1238,8 @@ class Optimax extends Cloud_Queue_Svc {
 					return false;
 				}
 				// A patch made in this request keeps the store time.
-				$fresh = $stored ? $this->_fresh_nonces( $html, $buffer, $stored ) : $html;
-				// A build older than the rebuild interval (counted from its first serve) is rebuilt while it is still served.
-				// Not on a qcbot render: it is never kept as a baseline.
-				$ttl = (int) apply_filters( 'litespeed_optimax_ttl', self::TTL );
-				$fp  = $ttl > 0 && ! self::_is_qcbot() ? $pages->load_fingerprint( $url_tag, $vary ) : null;
-				if ( $fp && ! empty( $fp['built'] ) && time() - (int) $fp['built'] >= $ttl && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'ttl' ) ) {
-					self::debug2( 'Rebuild queued: build older than ' . $ttl . 's' );
-				}
-				// A build whose nonces cannot be refreshed is never served: rebuilt once per build (not from a qcbot request), and again when the rebuild interval ends.
+				$fresh = $stored ? $this->_fresh_nonces( $html, $buffer, $stored, $assets['nonce_map'] ?? [] ) : $html;
+				// A build whose nonces cannot be refreshed is never served: rebuilt once per build (not from a qcbot request); a build made by that rebuild waits for the next design change.
 				if ( false === $fresh ) {
 					self::debug( 'Not served: an ESI nonce of the page is not in its build [url] ' . $url_tag );
 					if ( ! self::_is_qcbot() && empty( $assets['nonce_miss'] ) && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'nonce' ) ) {
@@ -1264,7 +1288,7 @@ class Optimax extends Cloud_Queue_Svc {
 		// Undo a `?ver=` bump over an unchanged file and proven next-gen copies, so the URLs match the build's; else QUIC.cloud refuses the sync.
 		$base = Optimax_Pages::unpack_base( $fp['base'] );
 		$now  = Optimax_Sync::align_images( $base, Optimax_Sync::align_stylesheets( $base, $buffer, $this->_sheets['allow'] ) );
-		if ( ! $pages->save_sync( $url_tag, $vary, $fp['base'], $now, $filename, $this->_sheets['same'] ) ) {
+		if ( ! $pages->save_sync( $url_tag, $vary, $fp['base'], $now, $filename, $this->_sheets['same'], self::_render_nonces() ) ) {
 			return self::_bail( '❌ Sync snapshot not saved, rebuilding instead [url] ' . $url_tag );
 		}
 
@@ -1469,7 +1493,7 @@ class Optimax extends Cloud_Queue_Svc {
 			self::debug( 'sync: design changed ' . $where );
 			if ( defined( 'LSCWP_LOG' ) ) {
 				foreach ( Optimax_Sync::changed_sheets( $old['lines'], $now ) as $note ) {
-					self::debug2( 'sync: stylesheet changed ' . $note . ' [built] ' . (int) $old['built'] );
+					self::debug2( 'sync: stylesheet changed ' . $note );
 				}
 			}
 			$this->_design_changed = true;
@@ -1574,7 +1598,8 @@ class Optimax extends Cloud_Queue_Svc {
 		$data     = $this->cls( 'Data' );
 		$replaced = (string) $data->load_url_file( $url_tag, $vary, 'optimax' );
 		$assets   = $pages->load_assets( $replaced );
-		if ( ! $assets || ! $pages->save_assets( $md5, array_merge( $assets, [ 'action' => 'synced_plugin', 'cause' => 'patch', 'detail' => 'content: ' . $changed ] ) ) ) {
+		// The old build's nonce map, for the values the patch kept; the ones this render wrote are in the current tick, so this request's serve adds them (_fresh_nonces()).
+		if ( ! $assets || ! $pages->save_assets( $md5, array_merge( $assets, [ 'action' => 'synced_plugin', 'cause' => 'patch', 'detail' => 'content: ' . $changed, 'nonce_map' => Optimax_Pages::nonces_in( $assets['nonce_map'], $patched ) ] ) ) ) {
 			return self::_bail( '❌ No asset manifest for the patched build [file] ' . $file );
 		}
 		$groups = Optimax_Pages::vary_groups( $vary );
@@ -1582,7 +1607,7 @@ class Optimax extends Cloud_Queue_Svc {
 
 		$patches     = (int) $old['patches'] + 1;
 		$now['base'] = Optimax_Pages::pack_base( $buffer );
-		$pages->save_fingerprint( $url_tag, $vary, $now, $patches, empty( $old['built'] ) ? 0 : (int) $old['built'] );
+		$pages->save_fingerprint( $url_tag, $vary, $now, $patches );
 		// The build a patch replaces is no sync's source, and the patched build keeps its JS, CSS and images: not a rebuilt build's grace period.
 		$pages->shorten_grace( $url_tag, $vary, $replaced );
 		$pages->end_check( $url_tag, $vary, 'synced_plugin' );
@@ -1950,6 +1975,10 @@ class Optimax extends Cloud_Queue_Svc {
 		if ( 'nonce' === $why ) {
 			$assets['nonce_miss'] = 1;
 		}
+		// A sync holds its source build's nonces and the ones of the render it was queued with; a full build starts with none (its first serve finds them by tick).
+		$map                 = $assets['nonce_map'] ?? [];
+		$map                 = $synced ? array_replace( $map, $this->cls( 'Optimax_Pages' )->sync_nonces( $v['url_tag'], $v['vary'] ) ) : $map;
+		$assets['nonce_map'] = Optimax_Pages::nonces_in( $map, $content );
 		// Before the build goes live: _assets_intact() refuses a build without a manifest.
 		if ( ! $this->cls( 'Optimax_Pages' )->save_assets( $filecon_md5, $assets ) ) {
 			return false;

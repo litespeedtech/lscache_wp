@@ -103,7 +103,6 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 			$ox_cause_labels  = [
 				'visit'       => __( 'first visit to this version of the page', 'litespeed-cache' ),
 				'missing'     => __( 'the previous build had missing files', 'litespeed-cache' ),
-				'ttl'         => __( 'Scheduled rebuild', 'litespeed-cache' ),
 				'nonce'       => __( 'Nonces could not be refreshed', 'litespeed-cache' ),
 				'bulk'        => __( 'requested with Rebuild now', 'litespeed-cache' ),
 				'design'      => __( 'the page changed and the change could not be synced', 'litespeed-cache' ),

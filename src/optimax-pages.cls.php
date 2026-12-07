@@ -53,7 +53,7 @@ class Optimax_Pages extends Root {
 	const ACTIONS = [ 'generated', 'rebuilt', 'synced_plugin', 'synced_qc' ];
 
 	/** Why a build was made: its queue row's `why`, or the patch. */
-	const CAUSES = [ 'visit', 'missing', 'ttl', 'bulk', 'design', 'sync', 'sync_failed', 'patch', 'nonce' ];
+	const CAUSES = [ 'visit', 'missing', 'bulk', 'design', 'sync', 'sync_failed', 'patch', 'nonce' ];
 
 	/**
 	 * One spelling per URL: bytes outside a URL's character set percent-encoded, every escape upper-cased.
@@ -599,7 +599,7 @@ class Optimax_Pages extends Root {
 	 *
 	 * @since 8.0
 	 * @param string $html_md5 Build HTML filename, without extension.
-	 * @param array  $assets   `js` and `css` file names (or ''), `imgs` local paths; when known `action`, `cause` (ACTIONS, CAUSES), `detail`, `stored` (kept from the build a patch or sync came from) and `nonce_miss`.
+	 * @param array  $assets   `js` and `css` file names (or ''), `imgs` local paths; when known `action`, `cause` (ACTIONS, CAUSES), `detail`, `stored` (kept from the build a patch or sync came from), `nonce_miss` and `nonce_map` (nonce value => action, for the nonces in the HTML).
 	 * @return bool
 	 */
 	public function save_assets( $html_md5, $assets ) {
@@ -623,6 +623,8 @@ class Optimax_Pages extends Root {
 				'cause'      => in_array( $assets['cause'] ?? '', self::CAUSES, true ) ? $assets['cause'] : '',
 				'detail'     => is_string( $assets['detail'] ?? 0 ) ? mb_substr( $assets['detail'], 0, 200, 'UTF-8' ) : '',
 				'nonce_miss' => ! empty( $assets['nonce_miss'] ) ? 1 : 0,
+				// Which action each nonce in the HTML belongs to (nonces_in()): Optimax::_fresh_nonces() refreshes them at any age.
+				'nonce_map'  => (array) ( $assets['nonce_map'] ?? [] ),
 			]
 		);
 
@@ -639,7 +641,7 @@ class Optimax_Pages extends Root {
 	 *
 	 * @since 8.0
 	 * @param string $html_md5 Build HTML filename, without extension.
-	 * @return array|null `js`, `css`, `imgs` and, when known, `action`, `cause`, `detail`, `at`, `stored` and `nonce_miss`; null when it is missing or broken.
+	 * @return array|null `js`, `css`, `imgs`, `nonce_map` (empty when none) and, when known, `action`, `cause`, `detail`, `at`, `stored` and `nonce_miss`; null when it is missing or broken.
 	 */
 	public function load_assets( $html_md5 ) {
 		$manifest = self::_read_json( $this->_ox_dir() . $html_md5 . self::ASSETS_EXT );
@@ -658,7 +660,73 @@ class Optimax_Pages extends Root {
 				$manifest['imgs'][ $k ] = $base . $img;
 			}
 		}
+		$manifest['nonce_map'] = self::_nonce_map( $manifest['nonce_map'] ?? [] );
 		return $manifest;
+	}
+
+	/**
+	 * Add nonce values a serve matched to their actions to a build's manifest; nothing is written when all were known.
+	 *
+	 * @since 8.0
+	 * @param string $html_md5 Build HTML filename, without extension.
+	 * @param array  $pairs    Nonce value => action.
+	 * @return bool False when the manifest is missing or could not be saved.
+	 */
+	public function remember_nonces( $html_md5, $pairs ) {
+		$file     = $this->_ox_dir() . $html_md5 . self::ASSETS_EXT;
+		$manifest = self::_read_json( $file );
+		if ( ! $manifest ) {
+			self::debug( '❌ No asset manifest to keep nonces in [file] ' . $file );
+			return false;
+		}
+		$old = self::_nonce_map( $manifest['nonce_map'] ?? [] );
+		$map = self::_nonce_map( array_replace( $old, $pairs ) );
+		if ( $map === $old ) {
+			return true;
+		}
+		$manifest['nonce_map'] = $map;
+		if ( ! self::_write_json( $file, $manifest ) ) {
+			self::debug( '❌ Failed to save nonce map [file] ' . $file );
+			return false;
+		}
+		self::debug2( 'Nonce map: ' . count( $map ) . ' value(s) [build] ' . $html_md5 );
+		return true;
+	}
+
+	/**
+	 * The entries of a nonce map whose value is in an HTML.
+	 *
+	 * @since 8.0
+	 * @param array  $map  Nonce value => action, cleaned (load_assets(), sync_nonces()).
+	 * @param string $html HTML.
+	 * @return array
+	 */
+	public static function nonces_in( $map, $html ) {
+		$out = [];
+		foreach ( $map as $nonce => $action ) {
+			if ( false !== strpos( $html, (string) $nonce ) ) {
+				$out[ $nonce ] = $action;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * A nonce map read back from a file, cleaned: nonce-shaped values to non-empty actions.
+	 *
+	 * @since 8.0
+	 * @param mixed $map Nonce value => action.
+	 * @return array
+	 */
+	private static function _nonce_map( $map ) {
+		$out = [];
+		foreach ( is_array( $map ) ? $map : [] as $nonce => $action ) {
+			// A value of ten digits comes back from JSON as an integer key.
+			if ( is_scalar( $action ) && '' !== (string) $action && preg_match( '/^[0-9a-f]{10}$/', (string) $nonce ) ) {
+				$out[ (string) $nonce ] = (string) $action;
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -817,7 +885,7 @@ class Optimax_Pages extends Root {
 	 * @since 8.0
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Vary, raw or stored.
-	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `built`, `base`; null when there is none.
+	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `base`; null when there is none.
 	 */
 	public function load_fingerprint( $url_tag, $vary ) {
 		$filename = Data::cls()->load_url_file( $url_tag, $vary, 'optimax_src' );
@@ -825,7 +893,7 @@ class Optimax_Pages extends Root {
 		if ( ! isset( $fp['v'], $fp['design'], $fp['lines'], $fp['items'] ) || Optimax_Sync::VERSION !== (int) $fp['v'] || ! is_array( $fp['lines'] ) || ! is_array( $fp['items'] ) ) {
 			return null;
 		}
-		return $fp + [ 'patches' => 0, 'built' => 0, 'base' => '', 'nonces' => [] ];
+		return $fp + [ 'patches' => 0, 'base' => '', 'nonces' => [] ];
 	}
 
 	/**
@@ -836,10 +904,9 @@ class Optimax_Pages extends Root {
 	 * @param string $vary    Raw vary.
 	 * @param array  $fp      Optimax_Sync::fingerprint().
 	 * @param int    $patches Times the build had its text updated.
-	 * @param int    $built   When the build was first served (0: now). Patches keep it, so the rebuild interval counts from the build.
 	 * @return bool
 	 */
-	public function save_fingerprint( $url_tag, $vary, $fp, $patches, $built = 0 ) {
+	public function save_fingerprint( $url_tag, $vary, $fp, $patches ) {
 		// The page's URL and vary are part of the content, so two varies never share a file.
 		$con = wp_json_encode(
 			[
@@ -851,7 +918,6 @@ class Optimax_Pages extends Root {
 				'items'   => $fp['items'],
 				'nonces'  => array_values( (array) ( $fp['nonces'] ?? [] ) ),
 				'patches' => (int) $patches,
-				'built'   => $built ? (int) $built : time(),
 				// The render itself (pack_base()), needed to sync on QUIC.cloud; without it the fingerprint only compares.
 				'base'    => empty( $fp['base'] ) ? '' : (string) $fp['base'],
 			]
@@ -1056,11 +1122,24 @@ class Optimax_Pages extends Root {
 	 * @param string $now     The render that showed the change.
 	 * @param string $file    The build's filename (its HTML without `.html`); expire_vary() stops serving it, clean_expired() keeps it.
 	 * @param array  $same    Optimax_Sync::same_sheets() of the render: a synced result reads those sheets as its copies.
+	 * @param array  $nonces  The render's nonce values => actions: the sync writes them into the build (sync_nonces()).
 	 * @return bool
 	 */
-	public function save_sync( $url_tag, $vary, $base, $now, $file, $same ) {
-		$snap = [ 'url_tag' => $url_tag, 'vary' => $vary, 'base' => (string) $base ] + self::_pack_render( 'now', $now ) + [ 'same' => $same, 'file' => (string) $file ];
+	public function save_sync( $url_tag, $vary, $base, $now, $file, $same, $nonces = [] ) {
+		$snap = [ 'url_tag' => $url_tag, 'vary' => $vary, 'base' => (string) $base ] + self::_pack_render( 'now', $now ) + [ 'same' => $same, 'file' => (string) $file, 'nonces' => $nonces ];
 		return self::_write_json( $this->_side_file( 'sync', $url_tag, $vary ), $snap );
+	}
+
+	/**
+	 * The nonce map of the render a queued sync of one vary carries: a synced result adds it to its source build's.
+	 *
+	 * @since 8.0
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @return array Nonce value => action; empty when there is no snapshot.
+	 */
+	public function sync_nonces( $url_tag, $vary ) {
+		return self::_nonce_map( $this->_sync( $url_tag, $vary )['nonces'] ?? [] );
 	}
 
 	/**
