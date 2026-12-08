@@ -2,8 +2,8 @@
 /**
  * Shared base for QC queue-driven svcs.
  *
- * Hosts the cron loop, try_later throttling, allowance check, and Cloud::post
- * orchestration that UCSS / CCSS / VPI / Optimax all share. Each concrete
+ * Hosts the cron loop, per-row try_later waits, allowance check, and Cloud::post
+ * orchestration that UCSS / CCSS / VPI / OptimaX all share. Each concrete
  * svc supplies only the bits that actually differ: svc id, payload
  * builder, response data key, and save action.
  *
@@ -122,6 +122,11 @@ abstract class Cloud_Queue_Svc extends Base {
 			array_pop( $this->_queue );
 		}
 
+		// A row waiting for its QUIC.cloud result keeps the request it sent (a CCSS key may be shared by several URLs of one post type).
+		if ( ! empty( $this->_queue[ $queue_k ]['try_later'] ) ) {
+			$item = $this->_queue[ $queue_k ];
+		}
+
 		if ( $priority ) {
 			unset( $this->_queue[ $queue_k ] );
 			$this->_queue = [ $queue_k => $item ] + $this->_queue;
@@ -163,12 +168,43 @@ abstract class Cloud_Queue_Svc extends Base {
 	}
 
 	/**
-	 * Summary key for the server-driven try_later deadline.
+	 * Seconds until a queue row may be sent again to fetch its result: QUIC.cloud answered it with `try_later`.
 	 *
-	 * @return string
+	 * @param mixed $row Queue row.
+	 * @return int 0 when the row may be sent now.
 	 */
-	protected function _next_run_after_key() {
-		return $this->_svc_id() . '_next_run_after';
+	public static function try_later_left( $row ) {
+		return is_array( $row ) && ! empty( $row['try_later'] ) ? max( 0, (int) $row['try_later'] - time() ) : 0;
+	}
+
+	/**
+	 * A queue row's waiting state for the queue lists, or '' when it is not waiting.
+	 *
+	 * @param mixed $row Queue row.
+	 * @return string Plain text.
+	 */
+	public static function try_later_label( $row ) {
+		$left = self::try_later_left( $row );
+		if ( ! $left ) {
+			return '';
+		}
+		/* translators: %s: a time span, e.g. "30 secs" */
+		return sprintf( __( 'Waiting for result, check again in %s', 'litespeed-cache' ), human_time_diff( time(), time() + $left ) );
+	}
+
+	/**
+	 * After a manual run: say how many rows wait for their QUIC.cloud result, and when the first is checked again.
+	 *
+	 * @return void
+	 */
+	protected function _try_later_notice() {
+		$lefts = array_filter( array_map( [ __CLASS__, 'try_later_left' ], $this->load_queue( $this->_svc_id() ) ) );
+		if ( ! $lefts ) {
+			return;
+		}
+		$n = count( $lefts );
+		/* translators: 1: number of queued items, 2: a time span, e.g. "30 secs" */
+		Admin_Display::info( sprintf( _n( '%1$d item is waiting for its QUIC.cloud result; it will be checked again in about %2$s.', '%1$d items are waiting for their QUIC.cloud results; the first will be checked again in about %2$s.', $n, 'litespeed-cache' ), $n, human_time_diff( time(), time() + min( $lefts ) ) ) );
 	}
 
 	/**
@@ -230,19 +266,6 @@ abstract class Cloud_Queue_Svc extends Base {
 			return;
 		}
 
-		$next_run_key = $this->_next_run_after_key();
-		if ( ! empty( $this->_summary[ $next_run_key ] ) && time() < $this->_summary[ $next_run_key ] ) {
-			$wait_seconds = $this->_summary[ $next_run_key ] - time();
-			self::debug( 'Waiting for try_later timeout: ' . $wait_seconds . ' seconds remaining' );
-			return;
-		}
-
-		if ( ! empty( $this->_summary[ $next_run_key ] ) ) {
-			unset( $this->_summary[ $next_run_key ] );
-			self::save_summary();
-			self::debug( 'Cleared try_later flag, resuming ' . $type . ' processing' );
-		}
-
 		$curr_key = $this->_curr_request_key();
 		if ( ! $keep_going ) {
 			if ( ! empty( $this->_summary[ $curr_key ] )
@@ -259,6 +282,11 @@ abstract class Cloud_Queue_Svc extends Base {
 				$this->_queue = $this->load_queue( $type );
 				unset( $this->_queue[ $k ] );
 				$this->save_queue( $type, $this->_queue );
+				continue;
+			}
+
+			// QUIC.cloud asked to fetch this row's result later: the row waits, the next one goes.
+			if ( self::try_later_left( $v ) ) {
 				continue;
 			}
 
@@ -284,12 +312,20 @@ abstract class Cloud_Queue_Svc extends Base {
 			}
 
 			if ( is_array( $res ) && ! empty( $res['try_later'] ) ) {
-				$ttl                             = (int) $res['try_later'];
-				$next_run_time                   = time() + $ttl;
-				$this->_summary[ $next_run_key ] = $next_run_time;
-				self::save_summary();
-				self::debug( 'Set next ' . $type . ' cron run after ' . $ttl . ' seconds (at ' . gmdate( 'Y-m-d H:i:s', $next_run_time ) . ')' );
-				return;
+				// The row stays queued and is sent again, to fetch its result, once the deadline passes.
+				$this->_queue = $this->load_queue( $type );
+				if ( isset( $this->_queue[ $k ] ) ) {
+					$this->_queue[ $k ]['try_later'] = time() + (int) $res['try_later'];
+					if ( ! $this->save_queue( $type, $this->_queue ) ) {
+						// Unsaved, the row would be sent again at once: stop this run.
+						self::debug( '❌ try_later not saved [request] ' . substr( hash( 'sha256', (string) $k ), 0, 12 ) );
+						if ( ! wp_doing_cron() ) {
+							Admin_Display::error( __( 'The queue could not be saved: a request waiting for its QUIC.cloud result may be sent again too early.', 'litespeed-cache' ) );
+						}
+						return;
+					}
+				}
+				self::debug( 'try_later ' . (int) $res['try_later'] . 's [request] ' . substr( hash( 'sha256', (string) $k ), 0, 12 ) );
 			}
 
 			if ( ! $keep_going ) {
@@ -303,7 +339,7 @@ abstract class Cloud_Queue_Svc extends Base {
 	 *
 	 * @param string $queue_k Queue key.
 	 * @param array  $v       Queue item.
-	 * @return bool|string|array True on success, 'out_of_quota'/'svc_hot' to abort, [try_later=>ttl] to throttle, false on error.
+	 * @return bool|string|array True on success, 'out_of_quota'/'svc_hot' to abort, [try_later=>ttl] when the result is not ready yet, false on error.
 	 */
 	private function _send_req( $queue_k, $v ) {
 		$svc = $this->_svc_const();
@@ -383,6 +419,7 @@ abstract class Cloud_Queue_Svc extends Base {
 		switch ( $type ) {
 			case static::TYPE_GEN:
 				static::cron( true );
+				$this->_try_later_notice();
 				break;
 
 			case static::TYPE_CLEAR_Q:

@@ -2,10 +2,10 @@
 /**
  * LiteSpeed Cache OptimaX Summary
  *
- * Manages the OX summary interface for LiteSpeed Cache.
+ * Manages the OptimaX summary interface for LiteSpeed Cache.
  *
  * @package LiteSpeed
- * @since 8.0
+ * @since 7.9.5
  */
 
 namespace LiteSpeed;
@@ -162,6 +162,10 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 							}
 							echo esc_html( $queue_val['url'] );
 							Optimax::vary_group( ! empty( $queue_val['is_mobile'] ), ! empty( $queue_val['is_nextgen'] ) ? '<code>' . esc_html( $nextgen_title ) . '</code>' : '' );
+							$queue_wait = Cloud_Queue_Svc::try_later_label( $queue_val );
+							if ( $queue_wait ) {
+								echo ' — <span class="litespeed-desc">' . esc_html( $queue_wait ) . '</span>';
+							}
 							echo '<br />';
 						endforeach;
 						echo count( $queue ) > 21 ? '...' : '';

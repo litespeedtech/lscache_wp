@@ -13,7 +13,7 @@ defined( 'WPINC' ) || exit();
 /**
  * OptimaX pages: a page is a `litespeed_url` row; its varies are build rows (one each) and queue rows.
  *
- * @since 8.0
+ * @since 7.9.5
  */
 class Optimax_Pages extends Root {
 
@@ -58,7 +58,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * One spelling per URL: bytes outside a URL's character set percent-encoded, every escape upper-cased.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url URL.
 	 * @return string
 	 */
@@ -71,7 +71,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Whether a query has an arg other than those in Drop Query String (`*` matching any characters, as there).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $keys    Query arg names.
 	 * @param array $drop_qs Drop Query String patterns.
 	 * @return bool
@@ -91,7 +91,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * A vary's queue key: stored vary, then page identity.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Vary, raw or stored.
 	 * @return string
@@ -103,7 +103,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * A vary in the form build rows store it (md5 when longer than 32 chars).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $vary Raw vary.
 	 * @return string
 	 */
@@ -115,7 +115,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Which visitor groups a vary stands for, read from its `ismobile`/`webp`/`avif` tokens.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string    $vary   Raw vary (queue row) or stored vary (build row).
 	 * @param bool|null $mobile Build row `mobile` column, used only for a hashed vary.
 	 * @param bool|null $webp   Build row `webp` column, used only for a hashed vary.
@@ -134,7 +134,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Whether OptimaX serves this vary under the Next-Gen Image Format setting (next-gen when on, plain when off).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string    $vary Raw vary (queue row) or stored vary (build row).
 	 * @param bool|null $webp Build row `webp` column, used only for a hashed vary.
 	 * @return bool
@@ -146,7 +146,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The same vary on the other device; `+ismobile` goes before `+webp`, as the server rules order them.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $vary Raw vary.
 	 * @return string
 	 */
@@ -163,7 +163,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Add a vary's queue row, and its other device's when that one's builds expired with the page's design.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $queue Queue, changed in place.
 	 * @param array $row   Queue row: `url`, `is_mobile`, `is_nextgen`, `vary`, `url_tag`, `why` (a CAUSES value), `why_detail`.
 	 * @param int   $max   Queue size limit.
@@ -198,7 +198,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Why a vary with no live build is queued: never built, builds expired (design changed), or files lost.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Vary, raw or stored.
 	 * @return string `visit`, `design` or `missing` (CAUSES).
@@ -215,7 +215,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The `litespeed_url` row id of a page, or 0.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @return int
 	 */
@@ -229,7 +229,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The page URL of a stored `url` column value: a long URL is stored as a hash key, so its fingerprint file holds the real one.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url    The stored `url` column value.
 	 * @param int    $url_id The `litespeed_url` row id.
 	 * @param string $vary   Stored vary.
@@ -252,7 +252,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Stop serving a page's builds after a design change; clean_expired() deletes them later.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param int $url_id Page row id.
 	 * @return int Rows expired: 0 when another request already did it.
 	 */
@@ -267,7 +267,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Stop serving one vary's build, like expire(), because its render changed and a sync is queued.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return int Rows expired: 0 when another request already did it.
@@ -284,7 +284,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Start the grace period of live rows of some file types, as Data::save_url() does for a replaced file.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array  $types File type ids.
 	 * @param string $where SQL condition on the url_file table; default: every row.
 	 * @param array  $args  Values for its wpdb::prepare() placeholders; none: `$where` is used as it is.
@@ -305,7 +305,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Delete a page's builds whose grace period is over.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param int $url_id Page row id.
 	 * @return void
 	 */
@@ -326,7 +326,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Delete the builds past their grace period of up to SWEEP_PAGES pages, as clean_expired() does for a URL saved again.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return void
 	 */
 	public function sweep_expired() {
@@ -345,7 +345,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Delete OptimaX build rows, and each file no remaining row needs (files are named by md5, so rows may share one).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $where SQL condition on the url_file table.
 	 * @param array  $args  Values for its wpdb::prepare() placeholders.
 	 * @return int Rows deleted.
@@ -427,7 +427,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The JS bundles and used CSS files that no build among some pages' builds names in its manifest.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array  $assets File names.
 	 * @param string $where  SQL condition on the url_file table choosing the builds; no outside input.
 	 * @return array The file names none of them names; none when the read failed.
@@ -453,7 +453,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Give the build a PHP patch replaced a short grace period (PATCH_GRACE): each patch leaves a copy. Its fingerprint is deleted by save_fingerprint().
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag  Page identity.
 	 * @param string $vary     Raw vary.
 	 * @param string $filename The replaced build's file name.
@@ -474,7 +474,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The post or page a URL shows, for its VPI post meta; 0 for any other page.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url Page URL.
 	 * @return int
 	 */
@@ -489,7 +489,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Drop a page's UCSS and CCSS after a design change, so no rebuild reuses them.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @return void
 	 */
@@ -506,7 +506,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Stop queued varies from sending their kept UCSS, CCSS and VPI (`reuse`).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string|null $url_tag Page identity; null for every page.
 	 * @return void
 	 */
@@ -530,7 +530,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Treat every page as redesigned, because every build links files that just changed (next-gen switch, images destroyed).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $why What changed, for the log and the purge.
 	 * @return void
 	 */
@@ -558,7 +558,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Delete everything OptimaX made: builds (HTML, JS bundle, used CSS copy, asset manifest), fingerprints and the queue.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return void
 	 */
 	public function purge_builds() {
@@ -597,7 +597,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Save a build's asset manifest beside its HTML: the files the HTML depends on, and how the build was made.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html_md5 Build HTML filename, without extension.
 	 * @param array  $assets   `js` and `css` file names (or ''), `imgs` local paths; when known `action`, `cause` (ACTIONS, CAUSES), `detail`, `stored` (kept from the build a patch or sync came from), `nonce_miss` and `nonce_map` (nonce value => action, for the nonces in the HTML).
 	 * @return bool
@@ -639,7 +639,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * A build's asset manifest.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html_md5 Build HTML filename, without extension.
 	 * @return array|null `js`, `css`, `imgs`, `nonce_map` (empty when none) and, when known, `action`, `cause`, `detail`, `at`, `stored` and `nonce_miss`; null when it is missing or broken.
 	 */
@@ -667,7 +667,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Add nonce values a serve matched to their actions to a build's manifest; nothing is written when all were known.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html_md5 Build HTML filename, without extension.
 	 * @param array  $pairs    Nonce value => action.
 	 * @return bool False when the manifest is missing or could not be saved.
@@ -696,7 +696,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The entries of a nonce map whose value is in an HTML.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array  $map  Nonce value => action, cleaned (load_assets(), sync_nonces()).
 	 * @param string $html HTML.
 	 * @return array
@@ -714,7 +714,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * A nonce map read back from a file, cleaned: nonce-shaped values to non-empty actions.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param mixed $map Nonce value => action.
 	 * @return array
 	 */
@@ -732,7 +732,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * This site's uploads folder, resolved, with a trailing slash.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return string
 	 */
 	private static function _uploads_base() {
@@ -745,7 +745,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Served varies whose builds all expired (design changed), one still in its grace period: the newest build row of each.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return array Rows with `url_id`, `vary`, `file_id`.
 	 */
 	private function _refresh_rows() {
@@ -762,7 +762,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Counts for the Summary tab.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return array `pages` with an OptimaX build in use, `varies` in use, `refresh` varies waiting for a rebuild.
 	 */
 	public function stats() {
@@ -777,7 +777,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Pages with an OptimaX build in use, each with its varies.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param int $limit Pages to return.
 	 * @return array Page URL => list of vary groups (`mobile`, `nextgen`), each with its `key` (check_key()), `action`, `cause`, `detail` and `at`.
 	 */
@@ -814,7 +814,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Queue every vary whose design changed for a rebuild now, instead of on its next visit.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return int Queue keys added, until the queue is full or cannot be saved.
 	 */
 	public function rebuild_all() {
@@ -832,7 +832,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Queue a vary again from its build row. No user agent is sent: a build row keeps none.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param int $file_id An `optimax` build row id.
 	 * @return int|false Queue keys added (0: its URL cannot be restored, or it is already queued); false when the queue is full or could not be saved.
 	 */
@@ -882,7 +882,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The fingerprint stored beside a vary's live build.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Vary, raw or stored.
 	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `base`; null when there is none.
@@ -899,7 +899,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Store the fingerprint of the render a vary's live build matches.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param array  $fp      Optimax_Sync::fingerprint().
@@ -944,7 +944,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Drop a vary's fingerprint and the stylesheet copies of its build; a new build matches a new render.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return void
@@ -962,7 +962,7 @@ class Optimax_Pages extends Root {
 	 *
 	 * Stored beside the fingerprint, not in it: a patch rewrites the fingerprint, but the build's CSS stays the same.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param array  $sheets  URL path => pack_base() of the CSS. Empty drops the copies.
@@ -980,7 +980,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The builder stylesheets a vary's live build was cut from, and the verdicts on them remembered for that build.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $build   The build's HTML md5: verdicts of another build are left out.
@@ -1008,7 +1008,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * One kept builder stylesheet copy, read back.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $packed pack_base() of the copy.
 	 * @return string|null Null when it cannot be read, or is over the copy limit.
 	 */
@@ -1020,7 +1020,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Remember the newest 16 stylesheet verdicts of one build, so a repeat render does not parse them again.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $build   The build's HTML md5.
@@ -1039,7 +1039,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Forget the builder stylesheets a vary's build was cut from.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return void
@@ -1051,7 +1051,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * A render as a fingerprint keeps it: compressed, base64.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html Render.
 	 * @return string Empty when it cannot be packed.
 	 */
@@ -1063,7 +1063,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * A render pack_base() kept.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $packed pack_base() output.
 	 * @param int    $max    Most bytes it may inflate to; 0: no limit.
 	 * @return string Empty when there is none, it cannot be read, or it is over `$max`.
@@ -1079,7 +1079,7 @@ class Optimax_Pages extends Root {
 	 *
 	 * Taken in the rendering request, because a stylesheet's file may change before the result comes back.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $key    Key the packed render goes under.
 	 * @param string $render The render.
 	 * @return array `$key`, `fp` (null when the render cannot be read) and `css` (URL path => pack_base() of the CSS).
@@ -1097,7 +1097,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * A render _pack_render() kept. Its fingerprint and stylesheets count only in the current format.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array|null $kept The stored record.
 	 * @param string     $key  Key the packed render is under.
 	 * @return array `render` (empty when there is none), `fp` (null when not kept) and `css` (URL path => pack_base() of the CSS).
@@ -1115,7 +1115,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Keep what a sync of one vary needs until its result is stored.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $base    pack_base() of the build's render.
@@ -1133,7 +1133,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The nonce map of the render a queued sync of one vary carries: a synced result adds it to its source build's.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return array Nonce value => action; empty when there is no snapshot.
@@ -1145,7 +1145,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * What a queued sync of one vary sends: `base`, `now` and the build's `html`.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return array|null Null when any part is gone: the vary is then built as usual.
@@ -1166,7 +1166,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The build a queued sync of one vary was taken from: a synced result takes over its asset manifest.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return string The build's filename; empty when there is no snapshot.
@@ -1178,7 +1178,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Forget one vary's sync: a result was stored, or it is no longer wanted.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return void
@@ -1191,7 +1191,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * One vary's sync snapshot, its `file` '' unless it names a build.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return array Only `file` when there is none or it is broken.
@@ -1205,7 +1205,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Keep the render a vary's build was requested with, until its result is stored. A later request replaces it, until the build is sent.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $render  The request's render.
@@ -1218,7 +1218,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * The render a new build is compared with: the sync's changed render when the result answers a sync, else the one the build was requested with (read once).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag  Page identity.
 	 * @param string $vary     Raw vary.
 	 * @param bool   $use_sync Whether the result answers a sync request: a sync queued while a build was in flight is not in that build.
@@ -1246,7 +1246,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Where one vary's side file lives: a `.json` beside the builds (so Purge All takes it), and a dotfile that is never served, as it may hold a visitor's render.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $prefix  `queued` render, `sync` snapshot or builder `sheets` copies.
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
@@ -1259,7 +1259,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * This site's OptimaX folder, with a trailing slash.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return string
 	 */
 	private function _ox_dir() {
@@ -1269,7 +1269,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * A JSON file beside the builds, decoded.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $file Path.
 	 * @return array|null Null when it is missing or holds no array.
 	 */
@@ -1281,7 +1281,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Save data as a JSON file beside the builds.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $file Path.
 	 * @param mixed  $data Data.
 	 * @return bool
@@ -1294,7 +1294,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Delete a file, if it is there.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $file Path.
 	 * @return bool Whether it was there.
 	 */
@@ -1309,7 +1309,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Note that one vary's page change goes to QUIC.cloud, for paused().
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return void
@@ -1340,7 +1340,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * When one vary may send a page change to QUIC.cloud again: it sent CHANGE_LIMIT of them within CHECK_KEEP.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return int A timestamp; 0 when the vary is not paused.
@@ -1352,7 +1352,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Every paused vary, for the OptimaX page.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return array check_key() => when its pause ends.
 	 */
 	public function paused_all() {
@@ -1390,7 +1390,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Record where one vary's page-change check stands, for the OptimaX page.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $stage   `sync` (queued for QUIC.cloud) or `rebuild` (a full build queued).
@@ -1420,7 +1420,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * End one vary's page-change check, if it has one.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $outcome An ACTIONS value, listed for CHECK_KEEP; empty forgets the check.
@@ -1444,7 +1444,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Page-change checks, under way or finished, whose last step is within CHECK_KEEP, newest first.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return array check_key() => `url`, `mobile`, `nextgen`, `stage`, `what`, `since`, `at` and, once finished, `done`.
 	 */
 	public function checks() {
@@ -1458,7 +1458,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * What changed, as one vary's open check recorded it ('' when none).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @return string
@@ -1471,7 +1471,7 @@ class Optimax_Pages extends Root {
 	/**
 	 * Which vary a check belongs to.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Vary, raw or stored.
 	 * @return string

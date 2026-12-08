@@ -198,13 +198,6 @@ class Error {
 				$msg = __( 'Previous request too recent. Please try again later.', 'litespeed-cache' );
 				break;
 
-			case 0 === strpos( $code, 'try_later ' ):
-				$msg = sprintf(
-					__( 'Previous request too recent. Please try again after %s.', 'litespeed-cache' ),
-					'<code>' . Utility::readable_time( substr( $code, strlen( 'try_later ' ) ), 3600, true ) . '</code>'
-				);
-				break;
-
 			case 'waiting_for_approval':
 				$msg = __( 'Your application is waiting for approval.', 'litespeed-cache' );
 				break;

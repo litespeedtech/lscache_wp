@@ -13,7 +13,7 @@ defined( 'WPINC' ) || exit();
 /**
  * Fingerprint of a rendered page: its design (tags, attributes, stylesheets) and content items, read from the raw HTML.
  *
- * @since 8.0
+ * @since 7.9.5
  */
 class Optimax_Sync {
 
@@ -105,7 +105,7 @@ class Optimax_Sync {
 	/**
 	 * The fingerprint of a rendered page.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html Page HTML.
 	 * @return array|null `design`, `lines` (a hash per design line), `skel`, `items`, `nonces`; null when the HTML cannot be read.
 	 */
@@ -215,7 +215,7 @@ class Optimax_Sync {
 	/**
 	 * The classes a page's elements carry.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $tokens tokenize() of the page.
 	 * @return array Classes, as keys.
 	 */
@@ -234,7 +234,7 @@ class Optimax_Sync {
 	/**
 	 * The first content item that changed between two renders of the same design; per-render values do not count (sig()).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $old Items of the render the build matches.
 	 * @param array $now Items of this render.
 	 * @return string|null The change, for the debug log and the build's manifest; null when the content is the same.
@@ -255,7 +255,7 @@ class Optimax_Sync {
 	/**
 	 * An item as compared: without per-render values (ids, `uniqid()` tokens, nonces, unset JSON keys, next-gen suffixes).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $item Item.
 	 * @return array
 	 */
@@ -295,7 +295,7 @@ class Optimax_Sync {
 	/**
 	 * Write the content changes between two renders into the stored OptimaX HTML, each found there by its old value.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string   $html    Stored OptimaX HTML.
 	 * @param array    $old     Items of the render the build matches.
 	 * @param array    $now     Items of this render; same design, so same length and types.
@@ -447,7 +447,7 @@ class Optimax_Sync {
 	/**
 	 * The page-builder stylesheets whose change made a design line differ (instrumentation only).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $old_lines Line hashes of the stored fingerprint.
 	 * @param array $now       fingerprint() of this render.
 	 * @return array One note per such stylesheet, at most five: its new id, and its file's size and mtime.
@@ -472,7 +472,7 @@ class Optimax_Sync {
 	/**
 	 * OptimaX's own `<img>` with this render's image URLs and changed text attributes (`alt`, `title`, an ARIA label); the rest stays.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $ox         OptimaX HTML's `<img>` tag.
 	 * @param string $fresh      This render's `<img>` tag, next-gen links applied.
 	 * @param string $old_tag    The `<img>` tag in the render the build matches.
@@ -546,7 +546,7 @@ class Optimax_Sync {
 	/**
 	 * The URLs in an image attribute: the value itself, or each candidate of a srcset.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $val Attribute value.
 	 * @return array
 	 */
@@ -564,7 +564,7 @@ class Optimax_Sync {
 	/**
 	 * A URL's path, with the next-gen suffix OptimaX appends left off.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url URL.
 	 * @return string
 	 */
@@ -575,7 +575,7 @@ class Optimax_Sync {
 	/**
 	 * Split HTML into tokens, with their byte offsets.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html  HTML.
 	 * @param int    $base  Offset of `$html` in the page, when it is a part of one.
 	 * @param int    $depth How deep inside inline SVG or MathML `$html` is.
@@ -649,7 +649,7 @@ class Optimax_Sync {
 	/**
 	 * A tag's attributes, names lowercased, values decoded. The first of a repeated name wins, as in browsers.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $tag Open tag.
 	 * @return array
 	 */
@@ -664,7 +664,7 @@ class Optimax_Sync {
 	/**
 	 * Text as both renders and OptimaX's serializer agree on it: decoded, with runs of whitespace as one space.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $raw Raw text.
 	 * @return string
 	 */
@@ -678,7 +678,7 @@ class Optimax_Sync {
 	 *
 	 * Walks the real attributes, as attrs() reads them: `src=` inside another attribute's quoted value is no attribute.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $tag  Open tag.
 	 * @param string $name Attribute name.
 	 * @param string $val  Decoded value.
@@ -700,7 +700,7 @@ class Optimax_Sync {
 	/**
 	 * The URL an image is found by: its first real or lazy URL that is not inline data, without its query and next-gen suffix.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $attrs attrs() of the `<img>`.
 	 * @return string
 	 */
@@ -716,7 +716,7 @@ class Optimax_Sync {
 	/**
 	 * What tells one meta tag from another: its name, property or itemprop.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $attrs attrs() of the `<meta>`.
 	 * @return string '' for a meta tag without one (charset, http-equiv).
 	 */
@@ -732,7 +732,7 @@ class Optimax_Sync {
 	/**
 	 * Leave nonces out of this request's comparisons: this render's own, and those of the render a build matches.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $nonces Nonces; any other value (an ESI nonce marker) is ignored.
 	 * @return void
 	 */
@@ -747,7 +747,7 @@ class Optimax_Sync {
 	/**
 	 * A value with the ignored nonces (ignore_nonces()) masked.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $val Value.
 	 * @return string
 	 */
@@ -758,7 +758,7 @@ class Optimax_Sync {
 	/**
 	 * Mask `uniqid()` tokens (13 hex digits, `more_entropy` adds `d.dddddddd`), which change on every render, and the ignored nonces.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $val Attribute value or inline CSS.
 	 * @return string
 	 */
@@ -771,7 +771,7 @@ class Optimax_Sync {
 	 *
 	 * Unset: null, "", an empty array or object, an object holding nothing but a `unit`. A list keeps its length; 0 and false are values.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param mixed $data Decoded JSON.
 	 * @return mixed Null when nothing is set.
 	 */
@@ -793,7 +793,7 @@ class Optimax_Sync {
 	 *
 	 * A rule whose every selector names a class no element has is dropped: generators (Tailwind) emit rules for words of the page text.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $css     CSS.
 	 * @param array  $classes Classes the page uses, as keys.
 	 * @return string
@@ -845,7 +845,7 @@ class Optimax_Sync {
 	/**
 	 * Whether one of a rule's selectors names only classes the page uses. Ids are not checked: themes number them per render.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $prelude Selector list.
 	 * @param array  $classes Classes the page uses, as keys.
 	 * @return bool
@@ -863,7 +863,7 @@ class Optimax_Sync {
 	/**
 	 * CSS with whitespace collapsed: minified and unminified copies compare equal.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $css CSS.
 	 * @return string
 	 */
@@ -874,7 +874,7 @@ class Optimax_Sync {
 	/**
 	 * Copies of the page-builder stylesheets a render links, kept with the build cut from it: only the old bytes tell which rules changed.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html Render.
 	 * @return array URL path => CSS. A sheet over SHEET_COPY_MAX, or past SHEET_COPIES_MAX for the render, is not copied.
 	 */
@@ -895,7 +895,7 @@ class Optimax_Sync {
 	/**
 	 * A local `.css` file's content, when it is no longer than a limit: sized before it is read, and read no further.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array|false $file Utility::is_internal_file().
 	 * @param int         $max  Most bytes allowed.
 	 * @return string|null Null when there is no such file, it is not `.css`, or it is over the limit.
@@ -915,7 +915,7 @@ class Optimax_Sync {
 	/**
 	 * The page-builder stylesheets whose change since the build's copy (sheet_copies()) styles nothing this page can show.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array      $fp      fingerprint() of this render.
 	 * @param array      $copies  The build's copies: URL path => md5 of the CSS.
 	 * @param callable   $copy    Returns a copy's CSS by URL path, or null; called only for a sheet whose verdict is not known.
@@ -970,7 +970,7 @@ class Optimax_Sync {
 	/**
 	 * Whether no rule that changed between a builder stylesheet's copy and its file may apply.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string     $path    URL path, for the log.
 	 * @param string     $old_css The copy the build was cut from.
 	 * @param string     $new_css The file now.
@@ -1012,7 +1012,7 @@ class Optimax_Sync {
 	/**
 	 * A fingerprint with each stylesheet same_sheets() found unchanged read as its copy.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $fp     fingerprint().
 	 * @param array $sheets same_sheets().
 	 * @return array
@@ -1036,7 +1036,7 @@ class Optimax_Sync {
 	 *
 	 * QUIC.cloud reads a stylesheet as its file is now, so a file that changed under the same URL is a change it cannot see: a rebuild.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $old_lines Line hashes of the stored fingerprint.
 	 * @param array $now       fingerprint() of this render, after with_sheets().
 	 * @param array $same      same_sheets().
@@ -1067,7 +1067,7 @@ class Optimax_Sync {
 	 *
 	 * Never sorted: the cascade gives a later rule the win, so a moved rule is a change, shown as both its old and new place.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $old_css The copy the build was cut from.
 	 * @param string $new_css The file now.
 	 * @return array|null css_rules() entries, each with `side`: `-` from the copy, `+` from the file. Null when either cannot be read.
@@ -1105,7 +1105,7 @@ class Optimax_Sync {
 	 *
 	 * `@media`, `@supports`, `@layer` and `@container` blocks are opened (32 deep at most): each rule in them is listed with its wrappers in front.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $css   CSS.
 	 * @param string $ctx   Wrappers around it, as written in front of each rule.
 	 * @param int    $depth Wrappers around it.
@@ -1158,7 +1158,7 @@ class Optimax_Sync {
 	 *
 	 * No only for a plain rule each of whose selectors names a class outside the set, and no recorded pattern. Ids are not checked.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array      $rule     css_rules() entry, with its `side` when from changed_rules().
 	 * @param array      $classes  Class set, as keys.
 	 * @param array|null $recorded Patterns of the build's recorded classes (rule_context()); null when it lists none.
@@ -1204,7 +1204,7 @@ class Optimax_Sync {
 	/**
 	 * A selector list split at its top-level commas: a comma inside `()`, `[]` or a string stays.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $sel Selector list.
 	 * @return array
 	 */
@@ -1238,7 +1238,7 @@ class Optimax_Sync {
 	/**
 	 * What builder stylesheet rules are judged by (rule_may_apply()), for one build.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $base The build's render.
 	 * @param string $now  This render.
 	 * @param string $html The build's HTML.
@@ -1269,7 +1269,7 @@ class Optimax_Sync {
 	 *
 	 * Read only as that pair, right before the first `</head>`: a comment anywhere else may be the page's own.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html The build's HTML.
 	 * @return array|null `names` and `patterns`; null when the build has no such lists, or they cannot be used (over 256 KB or 5000 entries).
 	 */
@@ -1303,7 +1303,7 @@ class Optimax_Sync {
 	/**
 	 * The CSS a build styles its page with: its inline `<style>` blocks and the local stylesheets it links, preloads included.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html   The build's HTML.
 	 * @param bool   $strict Whether a stylesheet that is not local, other than a font service's, makes the CSS unknown; otherwise it is left out.
 	 * @return string|null Null when the HTML or a local stylesheet cannot be read, or the whole is over BUILD_CSS_MAX: unknown.
@@ -1347,7 +1347,7 @@ class Optimax_Sync {
 	 *
 	 * QUIC.cloud refuses a changed `<link>` as a new resource, so a `?ver=` bump over an unchanged file must not show; any other change of the tag still does.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string     $base  The render the build matches.
 	 * @param string     $now   This render.
 	 * @param array|null $allow Local sheet ids (sheet_id()) that may be aligned, as keys (sheet_changes()); null: any.
@@ -1382,7 +1382,7 @@ class Optimax_Sync {
 	 *
 	 * QUIC.cloud refuses a changed image as a new resource. Images are paired by position; one in a `<picture>`, or another image count, is left as it is.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $base The render the build matches.
 	 * @param string $now  This render.
 	 * @return string
@@ -1409,7 +1409,7 @@ class Optimax_Sync {
 	/**
 	 * The `<img>` tags of a page in order, each marked when it sits in a `<picture>`.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html Page HTML.
 	 * @return array List of `raw` and `picture`.
 	 */
@@ -1429,7 +1429,7 @@ class Optimax_Sync {
 	/**
 	 * Whether two `<img>` tags differ only in URLs, one showing a proven next-gen copy (nextgen_copy()) where the other shows the original.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $base `<img>` in the build's render.
 	 * @param string $now  `<img>` in this render.
 	 * @return bool
@@ -1460,7 +1460,7 @@ class Optimax_Sync {
 	/**
 	 * Whether two srcsets list the same candidates, each URL the same or its proven next-gen copy.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $base srcset in the build's render.
 	 * @param string $now  srcset in this render.
 	 * @return bool
@@ -1486,7 +1486,7 @@ class Optimax_Sync {
 	 *
 	 * The suffix alone proves nothing, so the files are checked as Media::replace_webp() does when it links the copy, filters included.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $base The original's URL.
 	 * @param string $now  The URL in this render.
 	 * @return bool
@@ -1502,7 +1502,7 @@ class Optimax_Sync {
 	/**
 	 * A tag's attributes in order, repeats included, each as name and raw value (quotes kept).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $tag Open tag.
 	 * @return array List of [ lowercased name, raw value ].
 	 */
@@ -1520,7 +1520,7 @@ class Optimax_Sync {
 	/**
 	 * An attribute's raw value without its quotes, decoded.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $raw Raw value.
 	 * @return string
 	 */
@@ -1532,7 +1532,7 @@ class Optimax_Sync {
 	/**
 	 * The stylesheet and stylesheet preload `<link>` tags of a page.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html Page HTML.
 	 * @return array Raw tag => decoded href.
 	 */
@@ -1552,7 +1552,7 @@ class Optimax_Sync {
 	/**
 	 * Whether a `<link>` with an href loads a stylesheet, or preloads one: `rel=preload as=style`.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $attrs   Decoded attributes.
 	 * @param bool  $preload Whether a stylesheet preload counts.
 	 * @return bool
@@ -1567,7 +1567,7 @@ class Optimax_Sync {
 	 *
 	 * So the same CSS behind a new `?ver=` reads the same, and new CSS behind the same URL reads as new. Hashed once per request.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $href Decoded href.
 	 * @return string
 	 */
@@ -1590,7 +1590,7 @@ class Optimax_Sync {
 	 *
 	 * Read as text, not decoded: the patch rewrites the value where it sits, so the rest of the block stays as it is.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $json   Script content.
 	 * @param int    $offset Byte offset of the content in the page.
 	 * @return array List of `key`, `raw` (the JSON value), `offset`.
@@ -1608,7 +1608,7 @@ class Optimax_Sync {
 	/**
 	 * Whether an attribute value is content: data-* or an inline style, which page builders rewrite on a save. A nonce is neither design nor content.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $name Lowercased attribute name.
 	 * @return bool
 	 */
@@ -1621,7 +1621,7 @@ class Optimax_Sync {
 	 *
 	 * Mirrors Media::replace_webp(): only a convertible original gets a suffix, so an original `.webp` upload is left as is. Query and fragment are kept.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url Image URL.
 	 * @return string
 	 */
@@ -1633,7 +1633,7 @@ class Optimax_Sync {
 	/**
 	 * The value an item is found by in the OptimaX HTML.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $item An item.
 	 * @return string
 	 */

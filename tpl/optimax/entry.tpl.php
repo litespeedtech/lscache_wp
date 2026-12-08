@@ -5,7 +5,7 @@
  * Manages the OptimaX interface for LiteSpeed Cache.
  *
  * @package LiteSpeed
- * @since 8.0
+ * @since 7.9.5
  */
 
 namespace LiteSpeed;

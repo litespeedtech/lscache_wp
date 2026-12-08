@@ -145,6 +145,10 @@ $ccss_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_CCSS );
 									if ( ! empty( $queue_val['is_webp'] ) ) {
 										echo ' ' . wp_kses_post( $next_gen );
 									}
+									$queue_wait = Cloud_Queue_Svc::try_later_label( $queue_val );
+									if ( $queue_wait ) {
+										echo ' — <span class="litespeed-desc">' . esc_html( $queue_wait ) . '</span>';
+									}
 									echo '<br />';
 								endforeach;
 								?>
@@ -281,6 +285,10 @@ $ccss_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_CCSS );
 									}
 									if ( ! empty( $queue_val['is_webp'] ) ) {
 										echo ' ' . wp_kses_post( $next_gen );
+									}
+									$queue_wait = Cloud_Queue_Svc::try_later_label( $queue_val );
+									if ( $queue_wait ) {
+										echo ' — <span class="litespeed-desc">' . esc_html( $queue_wait ) . '</span>';
 									}
 									echo '<br />';
 								endforeach;

@@ -398,9 +398,9 @@ class Purge extends Base {
 	}
 
 	/**
-	 * Purge all Optimax cached files and DB mappings.
+	 * Purge all OptimaX cached files and DB mappings.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param bool $silence If true, don't show admin notice.
 	 * @return void
 	 */
@@ -412,7 +412,7 @@ class Purge extends Base {
 		$this->cls( 'Optimax_Pages' )->purge_builds();
 
 		if ( ! $silence ) {
-			$msg = __( 'Cleaned all Optimax files.', 'litespeed-cache' );
+			$msg = __( 'Cleaned all OptimaX files.', 'litespeed-cache' );
 			if ( ! defined( 'LITESPEED_PURGE_SILENT' ) ) {
 				Admin_Display::success( $msg );
 			}
@@ -651,7 +651,7 @@ class Purge extends Base {
 	 *
 	 * OptimaX hides the UCSS, CCSS and VPI purges while it is on: it reuses those files in its builds.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $type Cache folder: ccss, ucss, vpi...
 	 * @return bool
 	 */
@@ -662,7 +662,7 @@ class Purge extends Base {
 	/**
 	 * Purge all OptimaX files, URL mappings and queue (public wrapper).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param bool $silence If true, don't show admin notice.
 	 * @return void
 	 */

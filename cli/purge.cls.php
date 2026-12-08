@@ -94,7 +94,7 @@ class Purge {
 	 *     # Clear everything OptimaX has stored for this site.
 	 *     $ wp litespeed-purge optimax
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 */
 	public function optimax() {
 		// Fully qualified: inside this namespace a bare Purge is this CLI class.

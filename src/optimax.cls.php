@@ -15,7 +15,7 @@ defined( 'WPINC' ) || exit();
 /**
  * Optimax - Full Page Optimization class.
  *
- * @since 8.0
+ * @since 7.9.5
  */
 class Optimax extends Cloud_Queue_Svc {
 
@@ -92,7 +92,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Runs the queue, one run at a time. A failed result drops its page; a request that did not leave stays queued.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param bool $keep_going Process the whole queue when true.
 	 * @return void
 	 */
@@ -117,16 +117,11 @@ class Optimax extends Cloud_Queue_Svc {
 		// Builds past their grace period go even when the queue is empty (the parent returns at once then).
 		$this->cls( 'Optimax_Pages' )->sweep_expired();
 		parent::_cron_handler( $keep_going );
-		// A run started by hand that QUIC.cloud asked to wait: say so; a cron run only logs it.
-		$wait = (int) ( $this->_summary[ $this->_next_run_after_key() ] ?? 0 ) - time();
-		if ( $wait > 0 && ! wp_doing_cron() ) {
-			/* translators: %s: a time span, e.g. "20 seconds" */
-			Admin_Display::info( sprintf( __( 'QUIC.cloud asked OptimaX to wait %s before its next request.', 'litespeed-cache' ), human_time_diff( time(), time() + $wait ) ) );
-		}
-		// A request QUIC.cloud did not take (try later, its cool-down, an unfinished earlier request) is still queued: a later render replaces its kept render again.
+		// A request QUIC.cloud did not take (its cool-down, an unfinished earlier request) is still queued: a later render replaces its kept render again.
+		// Not one answered with try_later: QUIC.cloud builds the page as it was sent, so its kept render stays the baseline.
 		$queue = $this->_last_sent ? $this->load_queue( 'optimax' ) : [];
 		foreach ( array_keys( $this->_last_sent ) as $queue_k ) {
-			if ( isset( $queue[ $queue_k ]['sent'] ) ) {
+			if ( isset( $queue[ $queue_k ]['sent'] ) && empty( $queue[ $queue_k ]['try_later'] ) ) {
 				unset( $queue[ $queue_k ]['sent'] );
 				$this->save_queue( 'optimax', $queue );
 			}
@@ -140,7 +135,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Init.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 */
 	public function __construct() {
 		$this->_summary = self::get_summary();
@@ -149,7 +144,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Hook OptimaX into the plugin; static callbacks, so the instance is built only when needed.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return void
 	 */
 	public static function hooks() {
@@ -176,7 +171,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * `litespeed_esi_params`: note each ESI block of this render, for serve().
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array  $params   Block parameters.
 	 * @param string $block_id Block ID.
 	 * @return array The parameters, unchanged.
@@ -193,7 +188,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * `nonce_user_logged_out`: note each nonce action this render creates, for serve().
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param int|string $uid    The logged-out visitor's ID.
 	 * @param mixed      $action Nonce action.
 	 * @return int|string The ID, unchanged.
@@ -208,7 +203,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * This render's nonce values with their actions; an ESI nonce marker is no value.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return array Nonce value => action.
 	 */
 	private static function _render_nonces() {
@@ -227,7 +222,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * Each is swapped for this render's value for its action: the current nonce, or the marker that becomes an ESI nonce block.
 	 * A value in the build's nonce map is swapped at any age; any other is looked up by nonce tick, and what is found is added to the map.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html   Stored OptimaX HTML.
 	 * @param string $buffer This render.
 	 * @param int    $stored When the build was stored.
@@ -292,7 +287,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * `litespeed_purgeable_folder`: OptimaX saves the UCSS, CCSS and VPI of the pages it builds, so their purges are hidden while it is on.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param bool   $has  Whether the folder exists.
 	 * @param string $type Cache folder.
 	 * @return bool
@@ -304,7 +299,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Admin bar "Purge All - OptimaX", frontend and backend, while there are builds.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return void
 	 */
 	public static function purge_menu() {
@@ -326,7 +321,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * OptimaX switched on or off: pages cached with or without its HTML must not stay.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param mixed $old Old value.
 	 * @param mixed $val New value.
 	 * @return void
@@ -340,7 +335,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * `litespeed_optimax_pause_end` (a one-time cron event): a paused vary's page was cached without OptimaX; purge it so its next render is checked again.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url Page URL.
 	 * @return void
 	 */
@@ -354,7 +349,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Next-Gen Image Format saved: OptimaX builds and their CSS link the old format's images.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param mixed $old Old value.
 	 * @param mixed $val New value.
 	 * @return void
@@ -368,7 +363,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * A CDN setting saved: OptimaX builds and their CSS link the old CDN URLs.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param mixed $old Old value.
 	 * @param mixed $val New value.
 	 * @return void
@@ -385,7 +380,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * `litespeed_vary_curr_cookies`, last: keep this request's custom vary cookies for _page_vary().
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $cookies Vary cookies.
 	 * @return array Unchanged.
 	 */
@@ -397,7 +392,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * The note under a setting OptimaX turns on (Admin_Display::_check_overwritten()).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return void
 	 */
 	public static function forced_note() {
@@ -408,7 +403,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Print a queue row's vary group: ` (Vary Group: 📱 <next-gen>)`, nothing when both are empty.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param bool   $has_mobile Mobile row.
 	 * @param string $next_gen   Next-gen format HTML, or '' for none.
 	 * @return void
@@ -423,24 +418,32 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * Cron entry point for the OptimaX queue: one page vary per run; the try_later deadline re-arms it.
+	 * Cron entry point for the OptimaX queue: one page vary per run.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return void
 	 */
 	public static function cron_push() {
-		// With OptimaX off, a leftover queue would buy builds serve() never serves.
-		// Same with the cache off: nothing is served there.
-		if ( static::cls()->conf( self::O_OPTIMAX ) && static::cls()->conf( self::_CACHE ) ) {
-			self::debug2( 'OX CRON PUSH started' );
+		if ( static::cls()->can_run() ) {
+			self::debug2( 'OptimaX CRON PUSH started' );
 			static::cron();
 		}
 	}
 
 	/**
+	 * Whether the queue may send requests. With OptimaX off, a leftover queue would buy builds serve() never serves; same with the cache off.
+	 *
+	 * @since 7.9.5
+	 * @return bool
+	 */
+	public function can_run() {
+		return $this->conf( self::O_OPTIMAX ) && $this->conf( self::_CACHE );
+	}
+
+	/**
 	 * Admin action handler: rebuild the pages whose design changed, clear the queue, run it, run its cron.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return string|void Notice to show.
 	 */
 	public function handler() {
@@ -462,6 +465,15 @@ class Optimax extends Cloud_Queue_Svc {
 				do_action( 'litespeed_task_optimax' );
 				return __( 'Cron tasks ran.', 'litespeed-cache' );
 
+			case self::TYPE_GEN:
+				// Run Queue Manually and the dashboard's Force cron: a leftover queue sends nothing while OptimaX or the cache is off.
+				if ( ! $this->can_run() ) {
+					Admin_Display::info( __( 'OptimaX or the page cache is off: the OptimaX queue is not sent.', 'litespeed-cache' ) );
+					break;
+				}
+				parent::handler();
+				return;
+
 			default:
 				parent::handler();
 				return;
@@ -474,7 +486,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * Turn on the settings OptimaX needs through their `litespeed_conf_load_option_*` filters; stored values are untouched.
 	 * Only turns a setting on: one already on keeps its value.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param Conf $conf Settings, loaded.
 	 * @return void
 	 */
@@ -489,7 +501,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * The same settings turned on in a raw options array, for code that reads the stored array instead of conf() (`.htaccess` rules).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $cfg Options, as stored.
 	 * @return array
 	 */
@@ -507,7 +519,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Whether OptimaX is what turns this setting on: OptimaX is on, the setting off.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $id Option id.
 	 * @return bool
 	 */
@@ -519,7 +531,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * The queue, read under a shared lock: save_queue() empties the file before it writes, and an unlocked read would see it empty.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $type Queue type.
 	 * @return array
 	 */
@@ -556,21 +568,12 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * Optimax processes whole pages — needs a longer PHP execution window.
+	 * OptimaX processes whole pages — needs a longer PHP execution window.
 	 *
 	 * @return int
 	 */
 	protected function _php_time_limit() {
 		return 1200;
-	}
-
-	/**
-	 * Legacy summary key for the try_later deadline; kept across upgrades.
-	 *
-	 * @return string
-	 */
-	protected function _next_run_after_key() {
-		return 'ox_next_run_after';
 	}
 
 	/**
@@ -604,7 +607,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * The home page is sent without local credit: QUIC.cloud decides if its build is free.
 	 * One home page per site: the default language's (WPML, Polylang), whatever language the request is in.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array $v Queue item.
 	 * @return bool
 	 */
@@ -617,7 +620,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Whether a URL names a file rather than a page.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url URL or path.
 	 * @return bool
 	 */
@@ -800,7 +803,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Save the JS bundle and the external used-CSS file, and repoint the HTML; a failed pull stores nothing.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array  &$ox     data_optimax payload.
 	 * @param array  &$assets Build manifest.
 	 * @param string $queue_k Queue key.
@@ -839,7 +842,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Link the images that were not saved back to their originals in the HTML and CSS.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param array  &$ox        data_optimax payload.
 	 * @param array  $restore    Unsaved images by source URL, with the formats requested.
 	 * @param string $is_nextgen Next-Gen format of this build.
@@ -873,7 +876,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Save the viewport images in the page's post meta, as VPI does; a page without a post is skipped.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param mixed $vpi       The vpi value of data_optimax.
 	 * @param array $v         Queue item.
 	 * @param bool  $is_mobile Whether the build is for mobile.
@@ -896,7 +899,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Cache tag for every stored page an OptimaX build can replace: by url_tag alone, so no sibling vary is left stale.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity from get_url_tag().
 	 * @return string
 	 */
@@ -907,7 +910,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * A file, not a page: the browser's Sec-Fetch-Dest says so (not "empty": prefetchers send it), or the URL has a file extension.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param bool $by_header Whether Sec-Fetch-Dest counts; false: by the URL alone.
 	 * @return bool
 	 */
@@ -919,9 +922,9 @@ class Optimax extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * Generate URL tag for Optimax.
+	 * Generate URL tag for OptimaX.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 *
 	 * @param string $request_url Current request URL.
 	 * @return string The URL tag.
@@ -937,7 +940,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Whether this request has a live build, decided at init for Guest Mode; serve() still decides at render time.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param bool $any_dest Whatever Sec-Fetch-Dest says: whether the page URL has one (keep_out_of_cache()).
 	 * @return bool
 	 */
@@ -966,7 +969,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * The vary a page request is served or queued as, after the checks has_build() and serve() share.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $request_url Request URL.
 	 * @param bool   $log         Log why OptimaX does not run (serve() only: has_build() runs on every request).
 	 * @return array|false `[ url_tag, vary ]`, or false when OptimaX does not run on this request.
@@ -974,19 +977,19 @@ class Optimax extends Cloud_Queue_Svc {
 	private function _page_vary( $request_url, $log = true ) {
 		// Plain permalinks put the query in the page URL: each `?x=N` would be a new OptimaX page.
 		if ( ! get_option( 'permalink_structure' ) ) {
-			return self::_skip( 'OX bypassed: no pretty permalinks', $log );
+			return self::_skip( 'OptimaX bypassed: no pretty permalinks', $log );
 		}
 
 		// The request URL leaves the query out: only args LSCache drops too (Drop Query String) keep it the same page.
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		if ( $_GET && Optimax_Pages::has_other_query( array_keys( $_GET ), (array) $this->conf( self::O_CACHE_DROP_QS ) ) ) {
-			return self::_skip( 'OX bypassed: query string', $log );
+			return self::_skip( 'OptimaX bypassed: query string', $log );
 		}
 
 		$excludes = apply_filters( 'litespeed_optimax_uri_exc', $this->conf( self::O_OPTIMAX_EXC ) );
 		$hit      = isset( $_SERVER['REQUEST_URI'] ) ? REST::str_hit_uri( wp_unslash( $_SERVER['REQUEST_URI'] ), $excludes ) : false; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		if ( $hit ) {
-			return self::_skip( 'OX bypassed: hit OptimaX URI Excludes: ' . $hit, $log );
+			return self::_skip( 'OptimaX bypassed: hit OptimaX URI Excludes: ' . $hit, $log );
 		}
 
 		// One spelling per page: a visitor may spell its escapes another way.
@@ -1004,20 +1007,20 @@ class Optimax extends Cloud_Queue_Svc {
 			$has_value = $has_value || ! empty( $_COOKIE[ $name ] );
 		}
 		if ( $has_value && ! apply_filters( 'litespeed_optimax_queue_vary_cookies', false ) ) {
-			return self::_skip( 'OX bypassed: custom vary cookie value', $log );
+			return self::_skip( 'OptimaX bypassed: custom vary cookie value', $log );
 		}
 		// A default vary entry (a currency picked by cookie or session): QUIC.cloud renders without cookies, so its build would not be this visitor's page.
 		if ( apply_filters( 'litespeed_vary', [] ) ) {
-			return self::_skip( 'OX bypassed: default vary entry', $log );
+			return self::_skip( 'OptimaX bypassed: default vary entry', $log );
 		}
 
 		// A commenter's render carries their name, email and pending comment. LSCache caches it under its own vary, which the one above leaves out.
 		if ( 'commenter' === Vary::has_vary() ) {
-			return self::_skip( 'OX bypassed: commenter', $log );
+			return self::_skip( 'OptimaX bypassed: commenter', $log );
 		}
 
 		if ( ! Optimax_Pages::is_served_vary( $vary ) ) {
-			return self::_skip( 'OX bypassed: vary not served under the current Next-Gen setting', $log );
+			return self::_skip( 'OptimaX bypassed: vary not served under the current Next-Gen setting', $log );
 		}
 
 		return [ $url_tag, $vary ];
@@ -1028,14 +1031,14 @@ class Optimax extends Cloud_Queue_Svc {
 	 * A qcbot request: serve() gives qcbot the build without the change check, so a spoofed qcbot UA could otherwise pin an old build for every visitor. Not with QUIC.cloud CDN on: its requests must stay cacheable.
 	 * A request for another destination than a document (`Sec-Fetch-Dest: image` on a page URL): serve() refuses it, and the page without OptimaX would be cached for every visitor.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return void
 	 */
 	public function keep_out_of_cache() {
 		$other_dest = self::_is_static_file_request() && ! self::_is_static_file_request( false );
 		if ( ( $other_dest || ( self::_is_qcbot() && ! $this->conf( self::O_CDN_QUIC ) ) ) && $this->has_build( true ) ) {
 			// Hard: a Force Cache URI would cache it over a plain no-cache.
-			Control::set_nocache_hard( $other_dest ? 'OX not a document request' : 'OX qcbot' );
+			Control::set_nocache_hard( $other_dest ? 'OptimaX not a document request' : 'OptimaX qcbot' );
 		}
 	}
 
@@ -1043,9 +1046,9 @@ class Optimax extends Cloud_Queue_Svc {
 	 * Serve optimized page from cache if available.
 	 *
 	 * Called during buffer finalization as the first priority check.
-	 * If ox HTML is found, returns it to skip all other optimization hooks.
+	 * If OptimaX HTML is found, returns it to skip all other optimization hooks.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 *
 	 * @param string $buffer The page WordPress rendered for this request.
 	 * @return string|false The optimized HTML content, or false if not available.
@@ -1099,7 +1102,7 @@ class Optimax extends Cloud_Queue_Svc {
 		$sync = '' !== $pages->sync_source( $url_tag, $vary );
 		$why  = $sync ? 'sync' : $pages->unbuilt_cause( $url_tag, $vary );
 		if ( $this->_queue_vary( $request_url, $url_tag, $vary, ! $sync && $this->_same_design( $buffer, $url_tag, $vary ), $buffer, $why, $pages->check_what( $url_tag, $vary ) ) ) {
-			Core::comment( 'OX in queue' );
+			Core::comment( 'OptimaX in queue' );
 		}
 
 		return false;
@@ -1108,7 +1111,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * The reason this request is not served an OptimaX build, or an empty string when it may be.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return string
 	 */
 	private function _bypass_reason() {
@@ -1175,7 +1178,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Serve the stored build file of a page, or handle the request when its HTML changed.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string     $filename    Build file name.
 	 * @param string     $buffer      This render.
 	 * @param string     $request_url Request URL.
@@ -1209,7 +1212,7 @@ class Optimax extends Cloud_Queue_Svc {
 						if ( ! wp_next_scheduled( 'litespeed_optimax_pause_end', [ $request_url ] ) ) {
 							wp_schedule_single_event( $this->_paused + MINUTE_IN_SECONDS, 'litespeed_optimax_pause_end', [ $request_url ] );
 						}
-						Core::comment( 'OX paused: page changed too often' );
+						Core::comment( 'OptimaX paused: page changed too often' );
 						return false;
 					}
 					// A design change: the old design's kept UCSS/CCSS no longer fit.
@@ -1219,7 +1222,7 @@ class Optimax extends Cloud_Queue_Svc {
 					}
 					// QUIC.cloud carries the change into the build, or rebuilds it; visitors get the page without OptimaX meanwhile.
 					if ( $this->_queue_sync( $request_url, $url_tag, $vary, $buffer, $filename ) ) {
-						Core::comment( 'OX sync queued: page changed' );
+						Core::comment( 'OptimaX sync queued: page changed' );
 						return false;
 					}
 					// Sync refused: rebuild.
@@ -1234,7 +1237,7 @@ class Optimax extends Cloud_Queue_Svc {
 					// Its other varies are still cached with their OptimaX HTML; drop them too.
 					Purge::add( self::page_tag( $url_tag ) );
 					$this->_queue_vary( $request_url, $url_tag, $vary, false, $buffer, 'design', $pages->check_what( $url_tag, $vary ) );
-					Core::comment( 'OX rebuild queued: page changed' );
+					Core::comment( 'OptimaX rebuild queued: page changed' );
 					return false;
 				}
 				// A patch made in this request keeps the store time.
@@ -1244,12 +1247,12 @@ class Optimax extends Cloud_Queue_Svc {
 					self::debug( 'Not served: an ESI nonce of the page is not in its build [url] ' . $url_tag );
 					if ( ! self::_is_qcbot() && empty( $assets['nonce_miss'] ) && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'nonce' ) ) {
 						$pages->expire_vary( $url_tag, $vary );
-						Core::comment( 'OX rebuild queued: nonces not found' );
+						Core::comment( 'OptimaX rebuild queued: nonces not found' );
 					}
 					return false;
 				}
 				self::debug( 'serve() hit: ' . $filepath_prefix . $filename . '.html' );
-				Core::comment( 'OX served ✅' );
+				Core::comment( 'OptimaX served ✅' );
 				return $fresh;
 			}
 			self::debug( 'serve() empty file: ' . $static_file );
@@ -1263,7 +1266,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Queue a sync from the vary's snapshot; the vary stops serving its build meanwhile.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $request_url Request URL.
 	 * @param string $url_tag     Page identity.
 	 * @param string $vary        Raw vary.
@@ -1307,7 +1310,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Send kept UCSS/CCSS/VPI only when a fingerprint proves the design unchanged; a different design clears them.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $buffer  This render.
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
@@ -1341,7 +1344,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Queue this request's vary of a page for a build. A vary already queued keeps its request (QUIC.cloud may be building it), unless a sync or a nonce rebuild takes it over.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $request_url Request URL.
 	 * @param string $url_tag     Page identity.
 	 * @param string $vary        Raw vary.
@@ -1378,10 +1381,11 @@ class Optimax extends Cloud_Queue_Svc {
 				return false;
 			}
 		} elseif ( $item['sync'] ) {
-			// A sync (never with reuse) replaces its request.
+			// A sync (never with reuse) replaces its request: a result QUIC.cloud was asked for before is not waited for.
 			foreach ( [ 'reuse', 'sync', 'why', 'why_detail' ] as $key ) {
 				$this->_queue[ $queue_k ][ $key ] = $item[ $key ];
 			}
+			unset( $this->_queue[ $queue_k ]['try_later'] );
 		} elseif ( 'nonce' === $why ) {
 			// The queued build is the one that refreshes the nonces.
 			$this->_queue[ $queue_k ]['why'] = 'nonce';
@@ -1397,12 +1401,12 @@ class Optimax extends Cloud_Queue_Svc {
 				return false;
 			}
 			$did = null === $row ? 'Added' : ( $this->_queue[ $queue_k ] !== $row ? 'Updated' : 'Added the other device of' );
-			self::debug( $did . ' Optimax queue item [why] ' . $why . ' [request] ' . substr( hash( 'sha256', $queue_k ), 0, 12 ) );
+			self::debug( $did . ' OptimaX queue item [why] ' . $why . ' [request] ' . substr( hash( 'sha256', $queue_k ), 0, 12 ) );
 		}
 		// Not once sent: a change made since then is not in the build, and must show as a change on the next render.
-		// A mark an hour old is left from a run that died: QUIC.cloud is not building from it.
+		// A mark an hour old is left from a run that died: QUIC.cloud is not building from it. One answered with try_later is waited for, however long.
 		$sent = (int) ( $this->_queue[ $queue_k ]['sent'] ?? 0 );
-		if ( '' !== (string) $buffer && ( ! $sent || time() - $sent > HOUR_IN_SECONDS ) ) {
+		if ( '' !== (string) $buffer && ( ! $sent || ( time() - $sent > HOUR_IN_SECONDS && empty( $this->_queue[ $queue_k ]['try_later'] ) ) ) ) {
 			$this->cls( 'Optimax_Pages' )->save_queued_render( $url_tag, $vary, $buffer );
 		}
 
@@ -1412,7 +1416,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Whether this request may queue a page: a page view or a crawler's, not a cron request.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return bool
 	 */
 	private static function _can_queue() {
@@ -1427,7 +1431,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * The queue size limit, for code queueing varies outside this class.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return int
 	 */
 	public function max_queue_size() {
@@ -1437,7 +1441,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Whether this request is QUIC.cloud's own fetcher (`qcbot/1.0`).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return bool
 	 */
 	private static function _is_qcbot() {
@@ -1448,7 +1452,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * Bring a build in step with this render of its page, compared with the fingerprint of the render the build matches.
 	 * A design change, or a content change PHP cannot patch, goes to QUIC.cloud from the render that shows it (_to_qc()).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html    Stored OptimaX HTML.
 	 * @param string $buffer  This render.
 	 * @param string $url_tag Page identity.
@@ -1519,7 +1523,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * This render's fingerprint, with each builder stylesheet whose change styles nothing on the page read as its stored copy.
 	 * Also notes local stylesheets changed under the same URL, which QUIC.cloud cannot see (_queue_sync() rebuilds).
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html    Stored OptimaX HTML.
 	 * @param string $buffer  This render.
 	 * @param array  $old     Stored fingerprint.
@@ -1567,7 +1571,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Write a content-only change into the stored build: the patched HTML becomes the vary's build, this render its fingerprint.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $html    Stored OptimaX HTML.
 	 * @param string $buffer  This render.
 	 * @param array  $old     Stored fingerprint.
@@ -1621,7 +1625,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * A page change that goes to QUIC.cloud: note what changed, for the request serve() queues.
 	 * The request is queued by the render that needs it, as with CCSS and UCSS.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $what    The change, for the OptimaX page's list of checks.
@@ -1649,7 +1653,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * An `<img>` of this render as a patched build links it: next-gen where the file exists.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $tag `<img>` tag.
 	 * @return string
 	 */
@@ -1682,7 +1686,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Every file the build's manifest lists still exists; a missing one costs a rebuild instead of a broken page.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $filename Build HTML filename, without extension.
 	 * @return bool
 	 */
@@ -1715,7 +1719,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * Each image entry has src and any requested ori/webp/avif artifact.
 	 * Optimized images are saved beside their WordPress image targets.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 *
 	 * @param array $imgs Array of image optimization data.
 	 * @return array|false `saved` next-gen paths, `restore` [ src => formats without a file ], `count` images saved; false when a fetch or digest check failed.
@@ -1766,18 +1770,18 @@ class Optimax extends Cloud_Queue_Svc {
 			// An entry skipped for want of an artifact URL or a WordPress target has its links put back on the original.
 			if ( empty( $artifacts ) ) {
 				if ( $src ) {
-					self::debug2( 'Skip Optimax image entry without an artifact URL; linked back to the original.' );
+					self::debug2( 'Skip OptimaX image entry without an artifact URL; linked back to the original.' );
 					$out['restore'][ $src ] = [ 'webp', 'avif' ];
 				}
 				continue;
 			}
 			if ( ! $src ) {
-				self::debug2( 'Skip Optimax image entry without a usable local source.' );
+				self::debug2( 'Skip OptimaX image entry without a usable local source.' );
 				continue;
 			}
 			$local = $this->_image_target( $img );
 			if ( ! $local ) {
-				self::debug2( 'Skip Optimax image entry without a WordPress image target; linked back to the original.' );
+				self::debug2( 'Skip OptimaX image entry without a WordPress image target; linked back to the original.' );
 				$out['restore'][ $src ] = [ 'webp', 'avif' ];
 				continue;
 			}
@@ -1819,7 +1823,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * The optimized image sizes for the payload; the crop flag decides the sub-size file name WordPress wrote. Short keys: the list goes with every request.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @return array List of `[ 'n' => name, 'w' => width, 'h' => height, 'c' => crop ]`.
 	 */
 	private function _img_sizes() {
@@ -1861,7 +1865,7 @@ class Optimax extends Cloud_Queue_Svc {
 	 * Fetch the body of a JS or CSS sidecar the OptimaX service links, held to the rules the images are:
 	 * an https QUIC.cloud URL (Img::normalize_cloud_url), no redirects, the same size bound, and the SHA-256 the service sent for it.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $url    Remote URL.
 	 * @param mixed  $sha256 Hex SHA-256 of the body, or '' when the service sent none.
 	 * @return string|false Body on success, false when refused or not verified.
@@ -2026,7 +2030,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * Log why a request or result is refused, and return false.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $why Debug log line.
 	 * @param bool   $log Whether to log it.
 	 * @return false
@@ -2039,7 +2043,7 @@ class Optimax extends Cloud_Queue_Svc {
 	/**
 	 * As _bail(), for the routine reasons a request gets no OptimaX: logged at the Advanced debug level only.
 	 *
-	 * @since 8.0
+	 * @since 7.9.5
 	 * @param string $why Debug log line.
 	 * @param bool   $log Whether to log it.
 	 * @return false
