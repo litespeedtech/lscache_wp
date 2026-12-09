@@ -15,11 +15,7 @@ defined( 'WPINC' ) || exit;
 $this->form_action();
 ?>
 
-<h3 class="litespeed-title-short">
-	<?php esc_html_e( 'FPO Settings', 'litespeed-cache' ); ?>
-</h3>
-
-<table class="wp-list-table striped litespeed-table">
+<table class="wp-list-table striped litespeed-table litespeed-top20">
 	<tbody>
 
 		<tr>
