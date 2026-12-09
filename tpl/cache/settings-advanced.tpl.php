@@ -42,7 +42,7 @@ defined( 'WPINC' ) || exit;
 			</td>
 		</tr>
 
-		<?php if ( ! $this->_is_multisite ) : ?>
+		<?php if ( $this->cls( 'Conf' )->can_update_shared( Base::O_CACHE_LOGIN_COOKIE ) ) : ?>
 			<?php require LSCWP_DIR . 'tpl/cache/settings_inc.login_cookie.tpl.php'; ?>
 		<?php endif; ?>
 		<?php if ( $this->cls( 'Conf' )->can_update_shared( Base::O_UTIL_NO_HTTPS_VARY ) ) : ?>

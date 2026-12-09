@@ -360,11 +360,14 @@ class Activation extends Base {
 
 		/* 2) adv-cache.php; Dropped in v3.0.4 */
 
+		// The drop-in and the runtime conf file are installation-wide: on multisite only the installation primary site writes them.
+		$publishes_shared = ! is_multisite() || get_current_blog_id() === get_main_site_id( get_main_network_id() );
+
 		/* 3) object-cache.php; */
 
-		if ( $options[ self::O_OBJECT ] && ( ! $options[ self::O_DEBUG_DISABLE_ALL ] || is_multisite() ) ) {
+		if ( $publishes_shared && $options[ self::O_OBJECT ] && ( ! $options[ self::O_DEBUG_DISABLE_ALL ] || is_multisite() ) ) {
 			$this->cls( 'Object_Cache' )->update_file( $options );
-		} else {
+		} elseif ( $publishes_shared ) {
 			$this->cls( 'Object_Cache' )->del_file(); // Note: because it doesn't reconnect, which caused setting page OC option changes delayed, thus may meet Connect Test Failed issue (Next refresh will correct it). Not a big deal, will keep as is.
 		}
 
@@ -379,10 +382,9 @@ class Activation extends Base {
 
 		/* 5) .litespeed_conf.php; */
 
-		if ( ( $options[ self::O_GUEST ] || $options[ self::O_OBJECT ] ) && ( ! $options[ self::O_DEBUG_DISABLE_ALL ] || is_multisite() ) ) {
+		if ( $publishes_shared && ( $options[ self::O_GUEST ] || $options[ self::O_OBJECT ] ) && ( ! $options[ self::O_DEBUG_DISABLE_ALL ] || is_multisite() ) ) {
 			$this->update_conf_data_file( $options );
-		} elseif ( ! is_multisite() || Conf::shares_network_settings() ) {
-			// Network-shared Guest and object-cache values mean no other site still needs the file; per-site multisite installs keep it for the other sites.
+		} elseif ( $publishes_shared ) {
 			self::del_conf_data_file();
 		}
 	}

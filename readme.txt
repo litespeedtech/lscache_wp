@@ -283,6 +283,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Purge** Trashing or deleting an unpublished post now only purges that post.
 * **3rd** WooCommerce: cancelling an order no longer purges unless stock is restored.
 * **Multisite** Only a network admin can purge the generated files of all sites.
+* **Multisite** Only super admins can change Object Cache and Guest Mode settings. (Jim Biniyaz, Arturs Parker@ResilientX Security)
 * **Purge** Purge All Hooks fired by non-admin users now purge the page cache only.
 * **Image Optimize** Uploads can no longer take the name of an image's WebP/AVIF copy.
 * **3rd** WooCommerce: stock quantity changes now follow the Product Update Interval setting.

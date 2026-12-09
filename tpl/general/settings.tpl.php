@@ -31,9 +31,7 @@ $this->form_action();
 			<?php require LSCWP_DIR . 'tpl/general/settings_inc.auto_upgrade.tpl.php'; ?>
 		<?php endif; ?>
 
-		<?php if ( ! $this->_is_multisite ) : ?>
-			<?php require LSCWP_DIR . 'tpl/general/settings_inc.guest.tpl.php'; ?>
-		<?php endif; ?>
+		<?php require LSCWP_DIR . 'tpl/general/settings_inc.guest.tpl.php'; ?>
 
 		<tr>
 			<th>
@@ -50,7 +48,7 @@ $this->form_action();
 					</span>
 
 					<?php
-					$type_list = array();
+					$type_list = [];
 					if ( $this->conf( Base::O_GUEST ) && ! $this->conf( Base::O_OPTM_UCSS ) ) {
 						$type_list[] = 'UCSS';
 					}

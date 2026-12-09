@@ -13,14 +13,17 @@ namespace LiteSpeed;
 defined( 'WPINC' ) || exit;
 
 if ( $this->_is_network_admin ) {
-	$menu_list = array(
+	$menu_list = [
 		'cache'    => __( 'Cache', 'litespeed-cache' ),
 		'purge'    => __( 'Purge', 'litespeed-cache' ),
 		'excludes' => __( 'Excludes', 'litespeed-cache' ),
 		'object'   => __( 'Object', 'litespeed-cache' ),
 		'browser'  => __( 'Browser', 'litespeed-cache' ),
 		'advanced' => __( 'Advanced', 'litespeed-cache' ),
-	);
+	];
+	if ( ! $this->cls( 'Conf' )->can_update_shared( Base::O_OBJECT, true ) ) {
+		unset( $menu_list['object'] );
+	}
 ?>
 
 <div class="wrap">
@@ -57,16 +60,18 @@ if ( $this->_is_network_admin ) {
 	return;
 }
 
-$menu_list = array(
+$menu_list = [
 	'cache'    => __( 'Cache', 'litespeed-cache' ),
 	'ttl'      => __( 'TTL', 'litespeed-cache' ),
 	'purge'    => __( 'Purge', 'litespeed-cache' ),
 	'excludes' => __( 'Excludes', 'litespeed-cache' ),
 	'esi'      => __( 'ESI', 'litespeed-cache' ),
-);
+];
 
+if ( $this->cls( 'Conf' )->can_update_shared( Base::O_OBJECT ) ) {
+	$menu_list['object'] = __( 'Object', 'litespeed-cache' );
+}
 if ( ! $this->_is_multisite ) {
-	$menu_list['object']  = __( 'Object', 'litespeed-cache' );
 	$menu_list['browser'] = __( 'Browser', 'litespeed-cache' );
 }
 
@@ -83,7 +88,7 @@ if ( ! isset( $wp_roles ) ) {
 	$wp_orig_roles = new \WP_Roles();
 }
 
-$roles = array();
+$roles = [];
 foreach ( $wp_orig_roles->roles as $k => $v ) {
 	$roles[ $k ] = $v['name'];
 }
@@ -103,7 +108,7 @@ ksort( $roles );
 	<h2 class="litespeed-header nav-tab-wrapper">
 		<?php
 		$i             = 1;
-		$accesskey_set = array();
+		$accesskey_set = [];
 		foreach ( $menu_list as $k => $val ) {
 			$accesskey = '';
 			if ( $i <= 9 ) {

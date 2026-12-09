@@ -12,6 +12,11 @@ namespace LiteSpeed;
 
 defined( 'WPINC' ) || exit;
 
+// Guest Mode is installation-wide on multisite: only those allowed to change it see it.
+if ( ! $this->cls( 'Conf' )->can_update_shared( Base::O_GUEST, $this->_is_network_admin ) ) {
+	return;
+}
+
 $guest_update_url = wp_parse_url( LSWCP_PLUGIN_URL . GUI::PHP_GUEST, PHP_URL_PATH );
 
 ?>
