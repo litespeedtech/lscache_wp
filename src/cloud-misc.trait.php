@@ -275,7 +275,7 @@ trait Cloud_Misc {
 			return 0;
 		}
 
-		if ( in_array( $service, [ self::SVC_CCSS, self::SVC_UCSS, self::SVC_VPI, self::SVC_OPTIMAX ], true ) ) {
+		if ( in_array( $service, [ self::SVC_CCSS, self::SVC_UCSS, self::SVC_VPI, self::SVC_FPO ], true ) ) {
 			// @since 4.2
 			$service = self::SVC_PAGE_OPTM;
 		}

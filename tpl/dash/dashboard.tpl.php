@@ -39,11 +39,11 @@ $ccss_count              = count( $this->load_queue( 'ccss' ) );
 $ucss_count              = count( $this->load_queue( 'ucss' ) );
 $placeholder_queue_count = count( $this->load_queue( 'lqip' ) );
 $vpi_queue_count         = count( $this->load_queue( 'vpi' ) );
-// The OptimaX page exists only with LITESPEED_OX (Admin_Display menu); its block follows it.
-$ox_shown           = defined( 'LITESPEED_OX' );
-$ox_summary         = $ox_shown ? Optimax::get_summary() : [];
-$ox_count           = $ox_shown ? count( Optimax::cls()->load_queue( 'optimax' ) ) : 0;
-$ox_can_run         = $ox_shown && Optimax::cls()->can_run();
+// The FPO page exists only with LITESPEED_FPO (Admin_Display menu); its block follows it.
+$fpo_shown          = defined( 'LITESPEED_FPO' );
+$fpo_summary        = $fpo_shown ? FPO::get_summary() : [];
+$fpo_count          = $fpo_shown ? count( FPO::cls()->load_queue( 'fpo' ) ) : 0;
+$fpo_can_run        = $fpo_shown && FPO::cls()->can_run();
 $can_page_load_time = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITESPEED_SERVER_TYPE;
 
 ?>
@@ -628,19 +628,19 @@ $can_page_load_time = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITESPEED
 						</div>
 					</div>
 
-					<?php if ( $ox_shown ) : ?>
-						<div class="postbox litespeed-postbox litespeed-postbox-optimax">
+					<?php if ( $fpo_shown ) : ?>
+						<div class="postbox litespeed-postbox litespeed-postbox-fpo">
 							<div class="inside">
 								<h3 class="litespeed-title">
-									<?php esc_html_e( 'OptimaX', 'litespeed-cache' ); ?>
-									<a href="<?php echo esc_url( admin_url( 'admin.php?page=litespeed-optimax' ) ); ?>" class="litespeed-title-right-icon"><?php esc_html_e( 'More', 'litespeed-cache' ); ?></a>
+									<?php esc_html_e( 'FPO', 'litespeed-cache' ); ?>
+									<a href="<?php echo esc_url( admin_url( 'admin.php?page=litespeed-fpo' ) ); ?>" class="litespeed-title-right-icon"><?php esc_html_e( 'More', 'litespeed-cache' ); ?></a>
 								</h3>
-								<?php if ( ! empty( $ox_summary['last_request_optimax'] ) ) : ?>
+								<?php if ( ! empty( $fpo_summary['last_request_fpo'] ) ) : ?>
 									<p>
 										<?php
 										printf(
 											esc_html__( 'Last generated: %s', 'litespeed-cache' ),
-											'<code>' . esc_html( Utility::readable_time( $ox_summary['last_request_optimax'] ) ) . '</code>'
+											'<code>' . esc_html( Utility::readable_time( $fpo_summary['last_request_fpo'] ) ) . '</code>'
 										);
 										?>
 									</p>
@@ -648,25 +648,25 @@ $can_page_load_time = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITESPEED
 										<?php
 										printf(
 											esc_html__( 'Time to execute previous request: %s', 'litespeed-cache' ),
-											'<code>' . esc_html( $ox_summary['last_spent_optimax'] ?? 0 ) . 's</code>'
+											'<code>' . esc_html( $fpo_summary['last_spent_fpo'] ?? 0 ) . 's</code>'
 										);
 										?>
 									</p>
 								<?php endif; ?>
 								<p>
-									<?php esc_html_e( 'Requests in queue', 'litespeed-cache' ); ?>: <code><?php echo ! empty( $ox_count ) ? esc_html( $ox_count ) : '-'; ?></code>
-									<a href="<?php echo ! empty( $ox_count ) && $ox_can_run ? esc_url( Utility::build_url( Router::ACTION_OPTIMAX, Optimax::TYPE_GEN ) ) : 'javascript:;'; ?>"
-										class="button button-secondary button-small <?php echo empty( $ox_count ) || ! $ox_can_run ? 'disabled' : ''; ?>">
+									<?php esc_html_e( 'Requests in queue', 'litespeed-cache' ); ?>: <code><?php echo ! empty( $fpo_count ) ? esc_html( $fpo_count ) : '-'; ?></code>
+									<a href="<?php echo ! empty( $fpo_count ) && $fpo_can_run ? esc_url( Utility::build_url( Router::ACTION_FPO, FPO::TYPE_GEN ) ) : 'javascript:;'; ?>"
+										class="button button-secondary button-small <?php echo empty( $fpo_count ) || ! $fpo_can_run ? 'disabled' : ''; ?>">
 										<?php esc_html_e( 'Force cron', 'litespeed-cache' ); ?>
 									</a>
 								</p>
 							</div>
-							<?php if ( ! empty( $cloud_summary['last_request.optimax'] ) ) : ?>
+							<?php if ( ! empty( $cloud_summary['last_request.fpo'] ) ) : ?>
 								<div class="inside litespeed-postbox-footer litespeed-postbox-footer--compact">
 									<?php
 									printf(
 										esc_html__( 'Last requested: %s', 'litespeed-cache' ),
-										esc_html( Utility::readable_time( $cloud_summary['last_request.optimax'] ) )
+										esc_html( Utility::readable_time( $cloud_summary['last_request.fpo'] ) )
 									);
 									?>
 								</div>

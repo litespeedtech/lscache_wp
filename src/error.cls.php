@@ -194,10 +194,6 @@ class Error {
 				$msg = __( 'Crawler disabled by the server admin.', 'litespeed-cache' );
 				break;
 
-			case 'try_later': // QC error code
-				$msg = __( 'Previous request too recent. Please try again later.', 'litespeed-cache' );
-				break;
-
 			case 'waiting_for_approval':
 				$msg = __( 'Your application is waiting for approval.', 'litespeed-cache' );
 				break;

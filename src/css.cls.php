@@ -111,11 +111,11 @@ class CSS extends Cloud_Queue_Svc {
 	/**
 	 * Legacy alias kept for task.cls.php cron hook registration.
 	 *
-	 * @param bool $should_continue Continue processing multiple items.
+	 * @param bool $manual Admin-started run: skips the 300s in-flight check at the start.
 	 * @return mixed
 	 */
-	public static function cron_ccss( $should_continue = false ) {
-		return self::cron( $should_continue );
+	public static function cron_ccss( $manual = false ) {
+		return self::cron( $manual );
 	}
 
 	/**
@@ -158,13 +158,13 @@ class CSS extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * Generate CCSS url tag.
+	 * Generate CCSS url tag. Public for FPO, which stores its CCSS under this key too.
 	 *
 	 * @since 4.0
 	 * @param string $request_url Current request URL.
 	 * @return string
 	 */
-	private function _gen_ccss_file_tag( $request_url ) {
+	public function gen_ccss_file_tag( $request_url ) {
 		if ( is_404() ) {
 			return '404';
 		}
@@ -205,7 +205,7 @@ class CSS extends Cloud_Queue_Svc {
 		$request_url = Utility::request_url();
 
 		$filepath_prefix = $this->_build_filepath_prefix( 'ccss' );
-		$url_tag         = $this->_gen_ccss_file_tag( $request_url );
+		$url_tag         = $this->gen_ccss_file_tag( $request_url );
 		$vary            = $this->cls( 'Vary' )->finalize_full_varies();
 		$filename        = $this->cls( 'Data' )->load_url_file( $url_tag, $vary, 'ccss' );
 		if ( $filename ) {

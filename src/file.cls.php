@@ -67,7 +67,7 @@ Options -Indexes
     RewriteRule ^robots\.txt$ - [L]
 
     # Pre-generated public asset folders: serve as-is, 404 if missing
-    RewriteRule ^(css|js|ucss|ccss|lqip|optimax|crawler)(/|$) - [L]
+    RewriteRule ^(css|js|ucss|ccss|lqip|fpo|crawler)(/|$) - [L]
 
     # Lazy-gen folders: serve existing files directly
     RewriteCond %{REQUEST_FILENAME} -f
@@ -558,6 +558,18 @@ HTACCESS;
 		}
 
 		return $content;
+	}
+
+	/**
+	 * Whether a stylesheet holds any rule: what is left once every comment is removed. A generation error is a comment only; a license header or a sourceMappingURL comment around rules is not.
+	 *
+	 * @since 7.9.5
+	 * @param string $css Stylesheet.
+	 * @return bool
+	 */
+	public static function css_has_rules( $css ) {
+		// An unclosed comment runs to the end, as in a browser.
+		return '' !== trim( (string) preg_replace( '~/\*.*?(?:\*/|\z)~s', '', (string) $css ) );
 	}
 
 	/**

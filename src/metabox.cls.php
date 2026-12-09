@@ -133,12 +133,7 @@ class Metabox extends Root {
 	public function setting( $conf, $post_id = false ) {
 		// Check if has metabox non-cacheable setting or not.
 		if ( ! $post_id ) {
-			$home_id = (int) get_option( 'page_for_posts' );
-			if ( is_singular() ) {
-				$post_id = get_the_ID();
-			} elseif ( $home_id > 0 && is_home() ) {
-				$post_id = $home_id;
-			}
+			$post_id = self::query_post_id();
 		}
 
 		$val = $post_id ? get_post_meta( $post_id, $conf, true ) : null;
@@ -147,6 +142,23 @@ class Metabox extends Root {
 		}
 
 		return null;
+	}
+
+	/**
+	 * The post the current query shows, whose meta holds its per-post settings (VPI too); 0 for any other page.
+	 *
+	 * @since 7.9.5
+	 * @return int
+	 */
+	public static function query_post_id() {
+		$home_id = (int) get_option( 'page_for_posts' );
+		if ( is_singular() ) {
+			return (int) get_the_ID();
+		}
+		if ( $home_id > 0 && is_home() ) {
+			return $home_id;
+		}
+		return 0;
 	}
 
 	/**

@@ -205,7 +205,7 @@ class Core extends Root {
 		// In `after_setup_theme`, before `init` hook
 		$this->cls( 'Activation' )->auto_update();
 
-		Optimax::hooks();
+		FPO::hooks();
 
 		if ( is_admin() && ! wp_doing_ajax() ) {
 			$this->cls( 'Admin' );
@@ -509,12 +509,12 @@ class Core extends Root {
 		 * CDN
 		 */
 		if ( ! defined( 'LITESPEED_NO_OPTM' ) || ! LITESPEED_NO_OPTM ) {
-			// OptimaX: first priority check — skip all hooks if OptimaX HTML is cached. Checked here: building OptimaX reads its summary option.
-			$ox_html = $this->conf( Base::O_OPTIMAX ) ? $this->cls( 'Optimax' )->serve( $buffer ) : false;
-			if ( false !== $ox_html ) {
-				Debug2::debug( '[Core] OptimaX served, skip litespeed_buffer_finalize' );
-				define( 'LITESPEED_OX_SERVED', true );
-				$buffer = $ox_html;
+			// FPO: first priority check — skip all hooks if FPO HTML is cached. Checked here: building FPO reads its summary option.
+			$fpo_html = $this->conf( Base::O_FPO ) ? $this->cls( 'FPO' )->serve( $buffer ) : false;
+			if ( false !== $fpo_html ) {
+				Debug2::debug( '[Core] FPO served, skip litespeed_buffer_finalize' );
+				define( 'LITESPEED_FPO_SERVED', true );
+				$buffer = $fpo_html;
 			} else {
 				Debug2::debug( '[Core] run hook litespeed_buffer_finalize' );
 				$buffer = apply_filters( 'litespeed_buffer_finalize', $buffer );

@@ -67,7 +67,7 @@ class Cloud extends Base {
 	const SVC_IMG_OPTM         = 'img_optm';
 	const SVC_HEALTH           = 'health';
 	const SVC_CDN              = 'cdn';
-	const SVC_OPTIMAX          = 'optimax';
+	const SVC_FPO              = 'fpo';
 
 	const IMG_OPTM_DEFAULT_GROUP = 200;
 
@@ -173,7 +173,7 @@ class Cloud extends Base {
 	 *
 	 * @var string[]
 	 */
-	private static $_queue_svc_set = [ self::SVC_CCSS, self::SVC_UCSS, self::SVC_VPI, self::SVC_OPTIMAX ];
+	private static $_queue_svc_set = [ self::SVC_CCSS, self::SVC_UCSS, self::SVC_VPI, self::SVC_FPO ];
 
 	/**
 	 * Services that need load check.
@@ -202,7 +202,7 @@ class Cloud extends Base {
 		self::SVC_LQIP,
 		self::SVC_CDN,
 		self::SVC_HEALTH,
-		self::SVC_OPTIMAX,
+		self::SVC_FPO,
 		// self::SVC_QUEUE,
 	];
 

@@ -94,8 +94,8 @@ class Conf extends Base {
 		add_action( 'litespeed_conf_append', [ $this, 'option_append' ], 10, 2 );
 		add_action( 'litespeed_conf_force', [ $this, 'force_option' ], 10, 2 );
 
-		// OptimaX turns on the settings it needs; before define_cache(), which reads Cache.
-		Optimax::force_required( $this );
+		// FPO turns on the settings it needs; before define_cache(), which reads Cache.
+		FPO::force_required( $this );
 
 		$this->define_cache();
 	}
@@ -795,8 +795,8 @@ class Conf extends Base {
 		// Handle purge if setting changed
 		$was = $this->conf( $id );
 		$now = $val;
-		// A setting OptimaX forces on is compared as the mode in effect (define_cache()): an OFF reads as ON.
-		if ( $this->conf( self::O_OPTIMAX ) && in_array( $id, Optimax::REQUIRED, true ) ) {
+		// A setting FPO forces on is compared as the mode in effect (define_cache()): an OFF reads as ON.
+		if ( $this->conf( self::O_FPO ) && in_array( $id, FPO::REQUIRED, true ) ) {
 			$was = $was ? (int) $was : 1;
 			$now = $now ? (int) $now : 1;
 		}

@@ -221,8 +221,8 @@ class Admin_Display extends Base {
 		self::O_OPTM_EXC => [
 			'filter' => 'litespeed_optm_uri_exc',
 		],
-		self::O_OPTIMAX_EXC => [
-			'filter' => 'litespeed_optimax_uri_exc',
+		self::O_FPO_EXC => [
+			'filter' => 'litespeed_fpo_uri_exc',
 		],
 		// Page Optimization - Tuning (CSS).
 		self::O_OPTM_CSS_EXC => [
@@ -250,7 +250,7 @@ class Admin_Display extends Base {
 		$this->_pages = [
 			// Site-level pages
 			'litespeed'               => [ 'title' => __( 'Dashboard', 'litespeed-cache' ), 'tpl' => 'dash/entry.tpl.php' ],
-			'litespeed-optimax'       => [ 'title' => __( 'OptimaX', 'litespeed-cache' ), 'tpl' => 'optimax/entry.tpl.php', 'scope' => 'site' ],
+			'litespeed-fpo'           => [ 'title' => __( 'FPO', 'litespeed-cache' ), 'tpl' => 'fpo/entry.tpl.php', 'scope' => 'site' ],
 			'litespeed-presets'       => [ 'title' => __( 'Presets', 'litespeed-cache' ), 'tpl' => 'presets/entry.tpl.php', 'scope' => 'site' ],
 			'litespeed-general'       => [ 'title' => __( 'General', 'litespeed-cache' ), 'tpl' => 'general/entry.tpl.php' ],
 			'litespeed-cache'         => [ 'title' => __( 'Cache', 'litespeed-cache' ), 'tpl' => 'cache/entry.tpl.php' ],
@@ -378,7 +378,7 @@ class Admin_Display extends Base {
 		);
 
 		foreach ( $this->_pages as $slug => $meta ) {
-			if ( 'litespeed-optimax' === $slug && !defined( 'LITESPEED_OX' ) ) {
+			if ( 'litespeed-fpo' === $slug && !defined( 'LITESPEED_FPO' ) ) {
 				continue;
 			}
 			if ( ! empty( $meta['scope'] ) && $meta['scope'] !== $scope ) {
@@ -1220,9 +1220,9 @@ class Admin_Display extends Base {
 		$filter_val            = $this->filter_overwritten( $id );
 		$server_val            = $this->server_overwritten( $id );
 
-		// A setting OptimaX turns on shows its own note.
-		if ( ! is_network_admin() && Optimax::forces( $id ) ) {
-			Optimax::forced_note();
+		// A setting FPO turns on shows its own note.
+		if ( ! is_network_admin() && FPO::forces( $id ) ) {
+			FPO::forced_note();
 			$filter_val = null;
 		}
 

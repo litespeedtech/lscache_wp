@@ -3,7 +3,7 @@
  * Shared base for QC queue-driven svcs.
  *
  * Hosts the cron loop, per-row try_later waits, allowance check, and Cloud::post
- * orchestration that UCSS / CCSS / VPI / OptimaX all share. Each concrete
+ * orchestration that UCSS / CCSS / VPI / FPO all share. Each concrete
  * svc supplies only the bits that actually differ: svc id, payload
  * builder, response data key, and save action.
  *
@@ -111,7 +111,7 @@ abstract class Cloud_Queue_Svc extends Base {
 	protected function _enqueue( $queue_k, $item, $request_url ) {
 		// Match the front page by URL so this works in cron and admin too, where is_front_page() is unreliable.
 		$is_front_page = untrailingslashit( $request_url ) === untrailingslashit( home_url( '/' ) );
-		// Service filters: litespeed_ccss_priority, litespeed_ucss_priority, litespeed_vpi_priority and litespeed_optimax_priority.
+		// Service filters: litespeed_ccss_priority, litespeed_ucss_priority, litespeed_vpi_priority and litespeed_fpo_priority.
 		$priority = (bool) apply_filters( 'litespeed_' . $this->_svc_id() . '_priority', $is_front_page, $request_url );
 		if ( ! isset( $this->_queue[ $queue_k ] ) && count( $this->_queue ) >= $this->_max_queue_size() ) {
 			if ( ! $priority ) {
@@ -208,6 +208,15 @@ abstract class Cloud_Queue_Svc extends Base {
 	}
 
 	/**
+	 * Service name in admin notices.
+	 *
+	 * @return string
+	 */
+	protected function _svc_label() {
+		return strtoupper( $this->_svc_id() );
+	}
+
+	/**
 	 * Resolve the Cloud::SVC_* constant for this svc.
 	 *
 	 * @return string
@@ -242,23 +251,62 @@ abstract class Cloud_Queue_Svc extends Base {
 	/**
 	 * Static cron entry point invoked by WP cron and admin actions.
 	 *
-	 * @param bool $keep_going Process the whole queue when true; otherwise stop
-	 *                         after the first item.
+	 * Every run walks the whole queue, one run per service at a time; it pauses on 'out_of_quota' / 'svc_hot'.
+	 *
+	 * @param bool $manual Admin-started run: skips the 300s in-flight check at the start.
 	 * @return mixed
 	 */
-	public static function cron( $keep_going = false ) {
+	public static function cron( $manual = false ) {
 		$_instance = static::cls();
-		return $_instance->_cron_handler( $keep_going );
+		return $_instance->_cron_handler( $manual );
 	}
 
 	/**
-	 * Cron loop. Walks the queue, honors throttling, and dispatches each item
-	 * to _send_req().
+	 * Runs the queue under the service's run lock: one run per service at a time, cron or manual.
 	 *
-	 * @param bool $keep_going Process the whole queue when true.
+	 * A second run would send the same rows again. A filesystem that cannot lock runs without one.
+	 *
+	 * @param bool $manual Admin-started run: skips the 300s in-flight check at the start.
 	 * @return void
 	 */
-	protected function _cron_handler( $keep_going ) {
+	protected function _cron_handler( $manual ) {
+		$path = LITESPEED_STATIC_DIR . $this->_build_filepath_prefix( $this->_svc_id() ) . '.litespeed_run.lock';
+		if ( ! file_exists( $path ) ) {
+			// Creates the service folder too, as save_queue() does.
+			File::save( $path, '', true );
+		}
+		$lock = file_exists( $path ) ? fopen( $path, 'c' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- flock() needs the handle.
+		if ( $lock && ! flock( $lock, LOCK_EX | LOCK_NB, $held ) ) {
+			fclose( $lock ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			$lock = false;
+			// Refused without being held: a filesystem that cannot lock. Run without one.
+			if ( $held ) {
+				self::debug( 'Queue run bypassed: another run is in progress' );
+				if ( ! wp_doing_cron() ) {
+					/* translators: %s: queue service name, e.g. CCSS */
+					Admin_Display::info( sprintf( __( 'The %s queue is already running.', 'litespeed-cache' ), $this->_svc_label() ) );
+				}
+				return;
+			}
+		}
+
+		try {
+			$this->_run_queue( $manual );
+		} finally {
+			if ( $lock ) {
+				flock( $lock, LOCK_UN );
+				fclose( $lock ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			}
+		}
+	}
+
+	/**
+	 * Queue loop, run under the lock. Walks the whole queue, honors throttling, and dispatches each due item to _send_req().
+	 *
+	 * @param bool $manual Admin-started run: skips the 300s in-flight check at the start.
+	 * @return void
+	 */
+	protected function _run_queue( $manual ) {
 		$type         = $this->_svc_id();
 		$this->_queue = $this->load_queue( $type );
 
@@ -267,7 +315,7 @@ abstract class Cloud_Queue_Svc extends Base {
 		}
 
 		$curr_key = $this->_curr_request_key();
-		if ( ! $keep_going ) {
+		if ( ! $manual ) {
 			if ( ! empty( $this->_summary[ $curr_key ] )
 				&& time() - (int) $this->_summary[ $curr_key ] < 300
 				&& ! $this->conf( self::O_DEBUG ) ) {
@@ -300,10 +348,6 @@ abstract class Cloud_Queue_Svc extends Base {
 				$this->_queue = $this->load_queue( $type );
 				unset( $this->_queue[ $k ] );
 				$this->save_queue( $type, $this->_queue );
-
-				if ( ! $keep_going ) {
-					return;
-				}
 				continue;
 			}
 
@@ -327,10 +371,6 @@ abstract class Cloud_Queue_Svc extends Base {
 				}
 				self::debug( 'try_later ' . (int) $res['try_later'] . 's [request] ' . substr( hash( 'sha256', (string) $k ), 0, 12 ) );
 			}
-
-			if ( ! $keep_going ) {
-				return;
-			}
 		}
 	}
 
@@ -339,7 +379,7 @@ abstract class Cloud_Queue_Svc extends Base {
 	 *
 	 * @param string $queue_k Queue key.
 	 * @param array  $v       Queue item.
-	 * @return bool|string|array True on success, 'out_of_quota'/'svc_hot' to abort, [try_later=>ttl] when the result is not ready yet, false on error.
+	 * @return bool|string|array True on success, 'out_of_quota'/'svc_hot' to abort (the item stays queued; 'svc_hot' also covers a rate_limit refusal), [try_later=>ttl] when the result is not ready yet, false on error.
 	 */
 	private function _send_req( $queue_k, $v ) {
 		$svc = $this->_svc_const();

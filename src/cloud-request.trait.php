@@ -98,10 +98,13 @@ trait Cloud_Request {
 	 * @return bool|string
 	 */
 	private function _maybe_cloud( $service_tag ) {
+		// A refusal before the request leaves: a queue service pauses its run and keeps its items; other services get false.
+		$refused = in_array( $service_tag, self::$_queue_svc_set, true ) ? 'svc_hot' : false;
+
 		$site_url = site_url();
 		if ( ! wp_http_validate_url( $site_url ) ) {
 			self::debug( 'wp_http_validate_url failed: ' . $site_url );
-			return false;
+			return $refused;
 		}
 
 		// Deny if is IP
@@ -109,13 +112,13 @@ trait Cloud_Request {
 			self::debug( 'IP home url is not allowed for cloud service.' );
 			$msg = __( 'In order to use QC services, need a real domain name, cannot use an IP.', 'litespeed-cache' );
 			Admin_Display::error( $msg );
-			return false;
+			return $refused;
 		}
 
 		// If in valid err_domains, bypass request
 		if ( $this->_is_err_domain( $site_url ) ) {
 			self::debug( 'home url is in err_domains, bypass request: ' . $site_url );
-			return false;
+			return $refused;
 		}
 
 		// we don't want the `img_optm-taken` to fail at any given time
@@ -164,7 +167,7 @@ trait Cloud_Request {
 					}
 
 					// A queue service pauses its run instead of dropping every remaining item unsent.
-					return in_array( $service_tag, self::$_queue_svc_set, true ) ? 'svc_hot' : false;
+					return $refused;
 				}
 			} else {
 				// May fail to store to db if db is oc cached/dead/locked/readonly. Need to store to file to prevent from duplicate calls
@@ -174,7 +177,7 @@ trait Cloud_Request {
 					$expired      = (int) $last_request + $expiration_req * 10 - time();
 					if ( $expired > 0 ) {
 						self::debug( '❌ try [' . $service_tag . '] after ' . $expired . ' seconds' );
-						return in_array( $service_tag, self::$_queue_svc_set, true ) ? 'svc_hot' : false;
+						return $refused;
 					}
 				}
 				// For ver check, additional check to prevent frequent calls as old DB ver may be cached
@@ -198,7 +201,7 @@ trait Cloud_Request {
 
 		if ( ! $this->activated() && self::SVC_D_ACTIVATE !== $service_tag ) {
 			Admin_Display::error( Error::msg( 'qc_setup_required' ) );
-			return false;
+			return $refused;
 		}
 
 		return true;
@@ -255,7 +258,7 @@ trait Cloud_Request {
 	 * @param string     $service  Service name/route.
 	 * @param array|bool $data     Payload data or false to omit.
 	 * @param int|false  $time_out Timeout seconds or false for default.
-	 * @return mixed Response payload or false on failure.
+	 * @return mixed Response payload, 'svc_hot' when a queue service must pause, or false on failure.
 	 */
 	public static function post( $service, $data = false, $time_out = false ) {
 		$instance = self::cls();
@@ -271,7 +274,7 @@ trait Cloud_Request {
 	 * @param string     $service  Service name/route.
 	 * @param array|bool $data     Payload data or false to omit.
 	 * @param int|false  $time_out Timeout seconds or false for default.
-	 * @return mixed Response payload or false on failure.
+	 * @return mixed Response payload, 'svc_hot' when a queue service must pause, or false on failure.
 	 */
 	private function _post( $service, $data = false, $time_out = false ) {
 		$service_tag = $service;
@@ -287,7 +290,8 @@ trait Cloud_Request {
 
 		$server = $this->detect_cloud( $service );
 		if ( ! $server ) {
-			return;
+			// No node: the request did not leave, so a queue service pauses and keeps its items.
+			return in_array( $service_tag, self::$_queue_svc_set, true ) ? 'svc_hot' : null;
 		}
 
 		$url = $server . '/' . $this->_maybe_queue( $service );
@@ -334,7 +338,7 @@ trait Cloud_Request {
 	 * @param string      $service     Service name.
 	 * @param string      $service_tag Service tag including action.
 	 * @param string      $server      Server URL.
-	 * @return array|false Parsed JSON array or false on failure.
+	 * @return array|string|false Parsed JSON array, 'svc_hot' when a queue service is rate limited, or false on failure.
 	 */
 	private function _parse_response( $response, $service, $service_tag, $server ) {
 		// If show the error or not if failed
@@ -414,7 +418,13 @@ trait Cloud_Request {
 				self::debugErr( 'Cloud server rate limit exceeded.' );
 				$msg = __( 'Cloud server refused the current request due to rate limiting. Please try again later.', 'litespeed-cache' );
 				Admin_Display::error( $msg );
-				return false;
+				// Other services keep their timestamps: `last_request` would pass for a fresh answer (d/usage would keep a stale balance for a day).
+				if ( ! in_array( $service_tag, self::$_queue_svc_set, true ) ) {
+					return false;
+				}
+				// A queue service: answered, so not in flight (the `_ttl` saved above is the cool-down, not the 300s gate); it pauses its run and keeps the item.
+				$this->_finish_request( $service_tag );
+				return 'svc_hot';
 			}
 
 			if ( 'heavy_load' === $json['_code'] || 'redetect_node' === $json['_code'] ) {
@@ -447,6 +457,23 @@ trait Cloud_Request {
 			return false;
 		}
 
+		$this->_finish_request( $service_tag );
+
+		self::debug2( 'response ok' );
+
+		// Only successful request return Array
+		return $json;
+	}
+
+	/**
+	 * Mark a request QUIC.cloud answered as finished: clears the unfinished-request gate (summary and file) and records the last request time.
+	 *
+	 * @since 7.9.5
+	 *
+	 * @param string $service_tag Service tag including action.
+	 * @return void
+	 */
+	private function _finish_request( $service_tag ) {
 		$curr_request = $this->_summary[ 'curr_request.' . $service_tag ];
 		self::save_summary([
 			'last_request.' . $service_tag => $curr_request,
@@ -454,11 +481,6 @@ trait Cloud_Request {
 		]);
 		File::save( $this->_qc_time_file( $service_tag ), $curr_request, true );
 		File::save( $this->_qc_time_file( $service_tag, 'curr' ), 0, true );
-
-		self::debug2( 'response ok' );
-
-		// Only successful request return Array
-		return $json;
 	}
 
 	/**

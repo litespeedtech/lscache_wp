@@ -53,8 +53,8 @@ class Data extends Root {
 		'js'      => 2,
 		'ccss'    => 3,
 		'ucss'    => 4,
-		'optimax' => 5,
-		'optimax_src' => 6,
+		'fpo'     => 7,
+		'fpo_src' => 8,
 	];
 
 	/** Table: image optimization working queue. */
@@ -448,7 +448,7 @@ class Data extends Root {
 	 * @since 4.0
 	 * @access public
 	 *
-	 * @param string $file_type One of 'css','js','ccss','ucss','optimax'.
+	 * @param string $file_type One of 'css','js','ccss','ucss','fpo'.
 	 * @return void
 	 */
 	public function url_file_clean( $file_type ) {
@@ -523,7 +523,7 @@ class Data extends Root {
 	 *
 	 * @param string $request_url  Full request URL.
 	 * @param string $vary         Vary string (may be long; will be md5 if >32).
-	 * @param string $file_type    One of 'css','js','ccss','ucss','optimax'.
+	 * @param string $file_type    One of 'css','js','ccss','ucss','fpo'.
 	 * @param string $filecon_md5  MD5 of the generated file content.
 	 * @param string $path         Base path where files live.
 	 * @param bool   $mobile       Whether mapping is for mobile.
@@ -594,27 +594,27 @@ class Data extends Root {
 			$expired = time() + ( 86400 * apply_filters( 'litespeed_url_file_expired_days', 20 ) );
 			$wpdb->query( $wpdb->prepare( $q, [ $expired, (int) $file_row['id'] ] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 
-			// OptimaX cleans its own rows: a manifest lists each build's assets.
-			if ( 0 === strpos( $file_type, 'optimax' ) ) {
-				Optimax_Pages::cls()->clean_expired( $url_id );
+			// FPO cleans its own rows: a manifest lists each build's assets.
+			if ( 0 === strpos( $file_type, 'fpo' ) ) {
+				FPO_Pages::cls()->clean_expired( $url_id );
 				return;
 			}
-			$ox_types = (int) $this->_url_file_types['optimax'] . ',' . (int) $this->_url_file_types['optimax_src'];
+			$fpo_types = (int) $this->_url_file_types['fpo'] . ',' . (int) $this->_url_file_types['fpo_src'];
 
 			// Delete already-expired files for this URL.
-			$q    = "SELECT * FROM `$tb_url_file` WHERE url_id = %d AND type NOT IN ($ox_types) AND expired BETWEEN 1 AND %d";
+			$q    = "SELECT * FROM `$tb_url_file` WHERE url_id = %d AND type NOT IN ($fpo_types) AND expired BETWEEN 1 AND %d";
 			$q    = $wpdb->prepare( $q, [ $url_id, time() ] ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 			$list = $wpdb->get_results( $q, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 			if ( $list ) {
 				foreach ( $list as $v ) {
-					$ext         = 'optimax' === $file_type ? 'html' : ( 'js' === $file_type ? 'js' : 'css' );
+					$ext         = 'fpo' === $file_type ? 'html' : ( 'js' === $file_type ? 'js' : 'css' );
 					$file_to_del = trailingslashit( $path ) . $v['filename'] . '.' . $ext;
 					if ( file_exists( $file_to_del ) ) {
 						self::debug( 'Delete expired unused file: ' . $file_to_del );
 						wp_delete_file( $file_to_del );
 					}
 				}
-				$q = "DELETE FROM `$tb_url_file` WHERE url_id = %d AND type NOT IN ($ox_types) AND expired BETWEEN 1 AND %d";
+				$q = "DELETE FROM `$tb_url_file` WHERE url_id = %d AND type NOT IN ($fpo_types) AND expired BETWEEN 1 AND %d";
 				$wpdb->query( $wpdb->prepare( $q, [ $url_id, time() ] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 			}
 		}
@@ -628,7 +628,7 @@ class Data extends Root {
 	 *
 	 * @param string $request_url Full request URL or tag.
 	 * @param string $vary        Vary string (may be md5 if previously stored).
-	 * @param string $file_type   One of 'css','js','ccss','ucss','optimax'.
+	 * @param string $file_type   One of 'css','js','ccss','ucss','fpo'.
 	 * @return string|false Filename md5 (without extension) or false if none.
 	 */
 	public function load_url_file( $request_url, $vary, $file_type ) {

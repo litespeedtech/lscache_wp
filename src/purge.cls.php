@@ -111,7 +111,7 @@ class Purge extends Base {
 	const TYPE_PURGE_ALL_LQIP     = 'purge_all_lqip';
 	const TYPE_PURGE_ALL_VPI      = 'purge_all_vpi';
 	const TYPE_PURGE_ALL_AVATAR   = 'purge_all_avatar';
-	const TYPE_PURGE_ALL_OPTIMAX  = 'purge_all_optimax';
+	const TYPE_PURGE_ALL_FPO      = 'purge_all_fpo';
 	const TYPE_PURGE_ALL_OBJECT   = 'purge_all_object';
 	const TYPE_PURGE_ALL_OPCACHE  = 'purge_all_opcache';
 
@@ -215,8 +215,8 @@ class Purge extends Base {
 				$this->_purge_all_avatar();
 				break;
 
-			case self::TYPE_PURGE_ALL_OPTIMAX:
-				$this->_purge_all_optimax();
+			case self::TYPE_PURGE_ALL_FPO:
+				$this->_purge_all_fpo();
 				break;
 
 			case self::TYPE_PURGE_ALL_OBJECT:
@@ -398,21 +398,21 @@ class Purge extends Base {
 	}
 
 	/**
-	 * Purge all OptimaX cached files and DB mappings.
+	 * Purge all FPO cached files and DB mappings.
 	 *
 	 * @since 7.9.5
 	 * @param bool $silence If true, don't show admin notice.
 	 * @return void
 	 */
-	private function _purge_all_optimax( $silence = false ) {
+	private function _purge_all_fpo( $silence = false ) {
 		$this->_purge_all_lscache( true ); // Cached pages link the builds' JS and CSS files: purge them too to avoid 404
 
-		do_action( 'litespeed_purged_all_optimax' );
+		do_action( 'litespeed_purged_all_fpo' );
 
-		$this->cls( 'Optimax_Pages' )->purge_builds();
+		$this->cls( 'FPO_Pages' )->purge_builds();
 
 		if ( ! $silence ) {
-			$msg = __( 'Cleaned all OptimaX files.', 'litespeed-cache' );
+			$msg = __( 'Cleaned all FPO files.', 'litespeed-cache' );
 			if ( ! defined( 'LITESPEED_PURGE_SILENT' ) ) {
 				Admin_Display::success( $msg );
 			}
@@ -649,7 +649,7 @@ class Purge extends Base {
 	/**
 	 * Whether to show the Purge action of a cache folder: the folder exists and `litespeed_purgeable_folder` allows it.
 	 *
-	 * OptimaX hides the UCSS, CCSS and VPI purges while it is on: it reuses those files in its builds.
+	 * FPO hides the UCSS, CCSS and VPI purges while it is on: it reuses those files in its builds.
 	 *
 	 * @since 7.9.5
 	 * @param string $type Cache folder: ccss, ucss, vpi...
@@ -660,14 +660,14 @@ class Purge extends Base {
 	}
 
 	/**
-	 * Purge all OptimaX files, URL mappings and queue (public wrapper).
+	 * Purge all FPO files, URL mappings and queue (public wrapper).
 	 *
 	 * @since 7.9.5
 	 * @param bool $silence If true, don't show admin notice.
 	 * @return void
 	 */
-	public static function purge_all_optimax( $silence = true ) {
-		self::cls()->_purge_all_optimax( $silence );
+	public static function purge_all_fpo( $silence = true ) {
+		self::cls()->_purge_all_fpo( $silence );
 	}
 
 	/**

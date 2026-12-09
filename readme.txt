@@ -265,8 +265,9 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 == Changelog ==
 
 = 7.9.5 - Dec 10 2026 =
-* 🌱**OptimaX** (Beta) OptimaX to maximize the page score.
+* 🌱**FPO** (Beta) Full Page Optimization to maximize the page score.
 * **Cloud** Queue services now pause instead of dropping unsent items while an earlier request is unfinished.
+* **Cloud** Queue services send all due pages per cron run, and keep a page QUIC.cloud refused for rate limiting.
 * **Page Optimize** Fixed a duplicate key database error on long URLs. (oblivyoung)
 * **Page Optimize** Fixed images not loading on pages with a self-closing style tag in an inline SVG. (ww1way)
 * **Purge** Fixed purges made during WP-Cron not reaching the server. (PR#1109)

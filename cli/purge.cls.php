@@ -87,21 +87,21 @@ class Purge {
 	}
 
 	/**
-	 * Clears this site's OptimaX data: optimized pages, JS bundles, URL mappings and the queue. On multisite, the site given by `--url`.
+	 * Clears this site's FPO data: optimized pages, JS bundles, URL mappings and the queue. On multisite, the site given by `--url`.
 	 *
 	 * ## EXAMPLES
 	 *
-	 *     # Clear everything OptimaX has stored for this site.
-	 *     $ wp litespeed-purge optimax
+	 *     # Clear everything FPO has stored for this site.
+	 *     $ wp litespeed-purge fpo
 	 *
 	 * @since 7.9.5
 	 */
-	public function optimax() {
+	public function fpo() {
 		// Fully qualified: inside this namespace a bare Purge is this CLI class.
-		\LiteSpeed\Purge::purge_all_optimax();
+		\LiteSpeed\Purge::purge_all_fpo();
 		$this->kick_or_fail();
 
-		WP_CLI::success( __( 'Cleared all OptimaX data.', 'litespeed-cache' ) );
+		WP_CLI::success( __( 'Cleared all FPO data.', 'litespeed-cache' ) );
 	}
 
 	/**

@@ -35,7 +35,7 @@ class Router extends Base {
 	const ACTION_CSS                   = 'css';
 	const ACTION_UCSS                  = 'ucss';
 	const ACTION_VPI                   = 'vpi';
-	const ACTION_OPTIMAX               = 'optimax';
+	const ACTION_FPO                   = 'fpo';
 	const ACTION_PRESET                = 'preset';
 	const ACTION_IMPORT                = 'import';
 	const ACTION_REPORT                = 'report';
@@ -58,7 +58,7 @@ class Router extends Base {
 		self::ACTION_CSS,
 		self::ACTION_UCSS,
 		self::ACTION_VPI,
-		self::ACTION_OPTIMAX,
+		self::ACTION_FPO,
 		self::ACTION_DB_OPTM,
 		self::ACTION_DEBUG2,
 		self::ACTION_GUEST,
@@ -657,7 +657,7 @@ class Router extends Base {
 			case self::ACTION_CSS:
 			case self::ACTION_UCSS:
 			case self::ACTION_VPI:
-			case self::ACTION_OPTIMAX:
+			case self::ACTION_FPO:
 			case self::ACTION_CONF:
 			case self::ACTION_ACTIVATION:
 			case self::ACTION_HEALTH:

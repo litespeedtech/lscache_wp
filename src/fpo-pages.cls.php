@@ -1,6 +1,6 @@
 <?php
 /**
- * OptimaX builds per page: their fingerprints, expiry, stats and rebuilds.
+ * FPO builds per page: their fingerprints, expiry, stats and rebuilds.
  *
  * @since   8.0
  * @package LiteSpeed
@@ -11,21 +11,21 @@ namespace LiteSpeed;
 defined( 'WPINC' ) || exit();
 
 /**
- * OptimaX pages: a page is a `litespeed_url` row; its varies are build rows (one each) and queue rows.
+ * FPO pages: a page is a `litespeed_url` row; its varies are build rows (one each) and queue rows.
  *
  * @since 7.9.5
  */
-class Optimax_Pages extends Root {
+class FPO_Pages extends Root {
 
 	const LOG_TAG = '🚀';
 
 	/** `url_file.type` ids (= Data::$_url_file_types). */
 	const TYPE_CCSS = 3;
 	const TYPE_UCSS = 4;
-	const TYPE_HTML = 5;
-	const TYPE_SRC  = 6;
+	const TYPE_HTML = 7;
+	const TYPE_SRC  = 8;
 
-	/** Days a replaced or expired OptimaX build is kept; the other generated files keep `litespeed_url_file_expired_days`. */
+	/** Days a replaced or expired FPO build is kept; the other generated files keep `litespeed_url_file_expired_days`. */
 	const GRACE_DAYS = 10;
 
 	/** Suffix of a build's asset manifest, beside its `<md5>.html`. */
@@ -37,7 +37,7 @@ class Optimax_Pages extends Root {
 	/** Most page-change checks listed; the oldest go first. */
 	const CHECK_MAX = 100;
 
-	/** Times one vary's page change goes to QUIC.cloud within CHECK_KEEP (filter `litespeed_optimax_change_limit`; 0: no limit). Past it the vary is paused: a page that renders differently on every visit would be rebuilt without end. */
+	/** Times one vary's page change goes to QUIC.cloud within CHECK_KEEP (filter `litespeed_fpo_change_limit`; 0: no limit). Past it the vary is paused: a page that renders differently on every visit would be rebuilt without end. */
 	const CHANGE_LIMIT = 3;
 
 	/** Most varies whose page changes are counted. Those that changed once go first: a page that keeps changing is counted again and stays. */
@@ -101,6 +101,17 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
+	 * Whether a UCSS/CCSS key is shared by many pages: a page type (`post`, `page`, `front`…) or `404`, not a URL. Every URL home_url() gives has `://`.
+	 *
+	 * @since 7.9.5
+	 * @param string $tag UCSS/CCSS url tag.
+	 * @return bool
+	 */
+	public static function is_shared_tag( $tag ) {
+		return false === strpos( (string) $tag, '://' );
+	}
+
+	/**
 	 * A vary in the form build rows store it (md5 when longer than 32 chars).
 	 *
 	 * @since 7.9.5
@@ -132,7 +143,7 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Whether OptimaX serves this vary under the Next-Gen Image Format setting (next-gen when on, plain when off).
+	 * Whether FPO serves this vary under the Next-Gen Image Format setting (next-gen when on, plain when off).
 	 *
 	 * @since 7.9.5
 	 * @param string    $vary Raw vary (queue row) or stored vary (build row).
@@ -140,7 +151,7 @@ class Optimax_Pages extends Root {
 	 * @return bool
 	 */
 	public static function is_served_vary( $vary, $webp = null ) {
-		return ( 0 !== (int) Optimax::cls()->conf( Base::O_IMG_OPTM_WEBP ) ) === self::vary_groups( $vary, null, $webp )['nextgen'];
+		return ( 0 !== (int) FPO::cls()->conf( Base::O_IMG_OPTM_WEBP ) ) === self::vary_groups( $vary, null, $webp )['nextgen'];
 	}
 
 	/**
@@ -181,6 +192,10 @@ class Optimax_Pages extends Root {
 
 		if ( $this->conf( Base::O_CACHE_MOBILE ) ) {
 			$sibling = array_merge( $row, [ 'vary' => self::device_sibling( $row['vary'] ), 'is_mobile' => ! $row['is_mobile'], 'reuse' => 0, 'sync' => 0 ] );
+			// The normal services' varies move to the other device too (their default vary is an md5, with no `+` token).
+			if ( isset( $row['normal']['varies'] ) ) {
+				$sibling['normal']['varies'] = array_map( [ __CLASS__, 'device_sibling' ], (array) $row['normal']['varies'] );
+			}
 			// Its builds expired with this page's design: a full build, not a sync of its own.
 			if ( 'sync' === ( $row['why'] ?? '' ) ) {
 				$sibling['why'] = 'design';
@@ -245,7 +260,7 @@ class Optimax_Pages extends Root {
 		$tb_file  = Data::cls()->tb( 'url_file' );
 		$q        = "SELECT filename FROM `$tb_file` WHERE url_id = %d AND vary = %s AND type = %d ORDER BY id DESC LIMIT 1";
 		$filename = $wpdb->get_var( $wpdb->prepare( $q, (int) $url_id, $vary, self::TYPE_SRC ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$fp       = $filename ? self::_read_json( $this->_ox_dir() . $filename . '.json' ) : null;
+		$fp       = $filename ? self::_read_json( $this->_fpo_dir() . $filename . '.json' ) : null;
 		return is_string( $fp['url_tag'] ?? null ) ? $fp['url_tag'] : '';
 	}
 
@@ -259,7 +274,7 @@ class Optimax_Pages extends Root {
 	public function expire( $url_id ) {
 		$n = $this->_expire_rows( [ self::TYPE_HTML, self::TYPE_SRC ], 'url_id = %d', [ (int) $url_id ] );
 		if ( $n ) {
-			self::debug( 'Expired OptimaX builds [url_id] ' . (int) $url_id . ' [rows] ' . $n );
+			self::debug( 'Expired FPO builds [url_id] ' . (int) $url_id . ' [rows] ' . $n );
 		}
 		return $n;
 	}
@@ -276,7 +291,7 @@ class Optimax_Pages extends Root {
 		$url_id = $this->url_id( $url_tag );
 		$n      = $url_id ? $this->_expire_rows( [ self::TYPE_HTML, self::TYPE_SRC ], 'url_id = %d AND vary = %s', [ $url_id, self::vary_key( $vary ) ] ) : 0;
 		if ( $n ) {
-			self::debug( 'Expired an OptimaX vary for a sync [url_id] ' . $url_id . ' [rows] ' . $n );
+			self::debug( 'Expired an FPO vary for a sync [url_id] ' . $url_id . ' [rows] ' . $n );
 		}
 		return $n;
 	}
@@ -312,14 +327,14 @@ class Optimax_Pages extends Root {
 	public function clean_expired( $url_id ) {
 		global $wpdb;
 
-		// Data::save_url() gives a build it replaces the grace period of the other generated files: cut it to OptimaX's.
+		// Data::save_url() gives a build it replaces the grace period of the other generated files: cut it to FPO's.
 		$tb    = Data::cls()->tb( 'url_file' );
 		$until = time() + 86400 * self::GRACE_DAYS;
 		$wpdb->query( $wpdb->prepare( "UPDATE `$tb` SET expired = %d WHERE url_id = %d AND type IN (%d, %d) AND expired > %d", $until, (int) $url_id, self::TYPE_HTML, self::TYPE_SRC, $until ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 		$n = $this->_delete_builds( 'url_id = %d AND expired BETWEEN 1 AND %d', [ (int) $url_id, time() ] );
 		if ( $n ) {
-			self::debug2( 'Deleted expired OptimaX builds [url_id] ' . (int) $url_id . ' [rows] ' . $n );
+			self::debug2( 'Deleted expired FPO builds [url_id] ' . (int) $url_id . ' [rows] ' . $n );
 		}
 	}
 
@@ -339,11 +354,11 @@ class Optimax_Pages extends Root {
 			return;
 		}
 		$n = $this->_delete_builds( 'url_id IN (' . implode( ',', array_map( 'intval', $ids ) ) . ') AND expired BETWEEN 1 AND %d', [ $now ] );
-		self::debug( 'Swept expired OptimaX builds [pages] ' . count( $ids ) . ' [rows] ' . $n );
+		self::debug( 'Swept expired FPO builds [pages] ' . count( $ids ) . ' [rows] ' . $n );
 	}
 
 	/**
-	 * Delete OptimaX build rows, and each file no remaining row needs (files are named by md5, so rows may share one).
+	 * Delete FPO build rows, and each file no remaining row needs (files are named by md5, so rows may share one).
 	 *
 	 * @since 7.9.5
 	 * @param string $where SQL condition on the url_file table.
@@ -384,7 +399,7 @@ class Optimax_Pages extends Root {
 		}
 
 		// Each build's HTML or fingerprint file, and an HTML's asset manifest with the JS bundle and used CSS it names.
-		$dir    = $this->_ox_dir();
+		$dir    = $this->_fpo_dir();
 		$q      = "SELECT COUNT(*) FROM `$tb_file` WHERE filename = %s AND type = %d";
 		$assets = [];
 		foreach ( $rows as $f ) {
@@ -406,7 +421,7 @@ class Optimax_Pages extends Root {
 		$assets = $all ? $this->_unused_assets( $assets, "url_id NOT IN ($ids)" ) : [];
 		foreach ( $assets as $file ) {
 			if ( self::_rm( $dir . $file ) ) {
-				self::debug2( 'Deleted unused OptimaX asset ' . $file );
+				self::debug2( 'Deleted unused FPO asset ' . $file );
 			}
 		}
 
@@ -494,7 +509,8 @@ class Optimax_Pages extends Root {
 	 * @return void
 	 */
 	public function clear_kept( $url_tag ) {
-		$url_id = $this->url_id( $url_tag );
+		// A shared tag's UCSS/CCSS are every page of its type's, not this page's to drop.
+		$url_id = self::is_shared_tag( $url_tag ) ? 0 : $this->url_id( $url_tag );
 		if ( $url_id ) {
 			$this->_expire_rows( [ self::TYPE_UCSS, self::TYPE_CCSS ], 'url_id = %d', [ $url_id ] );
 		}
@@ -511,7 +527,7 @@ class Optimax_Pages extends Root {
 	 * @return void
 	 */
 	private function _stop_reuse( $url_tag = null ) {
-		$queue = Optimax::cls()->load_queue( 'optimax' );
+		$queue = FPO::cls()->load_queue( 'fpo' );
 		if ( ! $queue ) {
 			return;
 		}
@@ -523,7 +539,7 @@ class Optimax_Pages extends Root {
 			}
 		}
 		if ( $changed ) {
-			$this->save_queue( 'optimax', $queue );
+			$this->save_queue( 'fpo', $queue );
 		}
 	}
 
@@ -535,28 +551,28 @@ class Optimax_Pages extends Root {
 	 * @return void
 	 */
 	public function all_designs_changed( $why ) {
-		$tb = Data::cls()->tb( 'url_file' );
-		$ox = self::TYPE_HTML . ',' . self::TYPE_SRC;
+		$tb  = Data::cls()->tb( 'url_file' );
+		$fpo = self::TYPE_HTML . ',' . self::TYPE_SRC;
 
-		// UCSS/CCSS of pages OptimaX built. Derived table: MySQL can't select from the table it updates.
-		$n_css = $this->_expire_rows( [ self::TYPE_UCSS, self::TYPE_CCSS ], "url_id IN ( SELECT url_id FROM ( SELECT DISTINCT url_id FROM `$tb` WHERE type IN ($ox) ) AS p )" );
+		// UCSS/CCSS of pages FPO built. Derived table: MySQL can't select from the table it updates.
+		$n_css = $this->_expire_rows( [ self::TYPE_UCSS, self::TYPE_CCSS ], "url_id IN ( SELECT url_id FROM ( SELECT DISTINCT url_id FROM `$tb` WHERE type IN ($fpo) ) AS p )" );
 		$n     = $this->_expire_rows( [ self::TYPE_HTML ] );
 		$this->_expire_rows( [ self::TYPE_SRC ] );
 		$this->_stop_reuse();
 		self::debug( 'All pages redesigned: ' . $why . ' [builds] ' . $n . ' [css rows] ' . $n_css );
 
-		// Cached pages still carry the old OptimaX HTML; with OptimaX off they carry none.
-		if ( $n && $this->conf( Base::O_OPTIMAX ) ) {
-			Purge::purge_all_lscache( 'OptimaX: ' . $why );
+		// Cached pages still carry the old FPO HTML; with FPO off they carry none.
+		if ( $n && $this->conf( Base::O_FPO ) ) {
+			Purge::purge_all_lscache( 'FPO: ' . $why );
 			if ( is_admin() ) {
 				/* translators: %d: number of page versions */
-				Admin_Display::info( sprintf( _n( 'This change affects every OptimaX page: %d page version will be rebuilt on its next visit, each with a new QUIC.cloud request.', 'This change affects every OptimaX page: %d page versions will be rebuilt on their next visit, each with a new QUIC.cloud request.', $n, 'litespeed-cache' ), $n ) );
+				Admin_Display::info( sprintf( _n( 'This change affects every FPO page: %d page version will be rebuilt on its next visit, each with a new QUIC.cloud request.', 'This change affects every FPO page: %d page versions will be rebuilt on their next visit, each with a new QUIC.cloud request.', $n, 'litespeed-cache' ), $n ) );
 			}
 		}
 	}
 
 	/**
-	 * Delete everything OptimaX made: builds (HTML, JS bundle, used CSS copy, asset manifest), fingerprints and the queue.
+	 * Delete everything FPO made: builds (HTML, JS bundle, used CSS copy, asset manifest), fingerprints and the queue.
 	 *
 	 * @since 7.9.5
 	 * @return void
@@ -564,7 +580,7 @@ class Optimax_Pages extends Root {
 	public function purge_builds() {
 		// Every site's builds only for a network admin; anyone else purges this site's.
 		$network = is_multisite() && is_network_admin() && current_user_can( 'manage_network_options' );
-		$dir     = LITESPEED_STATIC_DIR . '/optimax/' . ( is_multisite() && ! $network ? get_current_blog_id() : '' );
+		$dir     = LITESPEED_STATIC_DIR . '/fpo/' . ( is_multisite() && ! $network ? get_current_blog_id() : '' );
 
 		$n = 0;
 		if ( is_dir( $dir ) ) {
@@ -581,17 +597,17 @@ class Optimax_Pages extends Root {
 			if ( $blog_id ) {
 				switch_to_blog( $blog_id );
 			}
-			Data::cls()->url_file_clean( 'optimax' );
-			Data::cls()->url_file_clean( 'optimax_src' );
+			Data::cls()->url_file_clean( 'fpo' );
+			Data::cls()->url_file_clean( 'fpo_src' );
 			// Fingerprints and snapshots are gone, so no check can go on.
 			self::delete_option( 'checks' );
 			self::delete_option( 'changes' );
-			$this->clear_q( 'optimax', true );
+			$this->clear_q( 'fpo', true );
 			if ( $blog_id ) {
 				restore_current_blog();
 			}
 		}
-		self::debug( 'Purged all OptimaX builds and fingerprints [files] ' . $n );
+		self::debug( 'Purged all FPO builds and fingerprints [files] ' . $n );
 	}
 
 	/**
@@ -623,12 +639,12 @@ class Optimax_Pages extends Root {
 				'cause'      => in_array( $assets['cause'] ?? '', self::CAUSES, true ) ? $assets['cause'] : '',
 				'detail'     => is_string( $assets['detail'] ?? 0 ) ? mb_substr( $assets['detail'], 0, 200, 'UTF-8' ) : '',
 				'nonce_miss' => ! empty( $assets['nonce_miss'] ) ? 1 : 0,
-				// Which action each nonce in the HTML belongs to (nonces_in()): Optimax::_fresh_nonces() refreshes them at any age.
+				// Which action each nonce in the HTML belongs to (nonces_in()): FPO::_fresh_nonces() refreshes them at any age.
 				'nonce_map'  => (array) ( $assets['nonce_map'] ?? [] ),
 			]
 		);
 
-		$file  = $this->_ox_dir() . $html_md5 . self::ASSETS_EXT;
+		$file  = $this->_fpo_dir() . $html_md5 . self::ASSETS_EXT;
 		$saved = self::_write_json( $file, $manifest );
 		if ( ! $saved ) {
 			self::debug( '❌ Failed to save asset manifest [file] ' . $file );
@@ -644,7 +660,7 @@ class Optimax_Pages extends Root {
 	 * @return array|null `js`, `css`, `imgs`, `nonce_map` (empty when none) and, when known, `action`, `cause`, `detail`, `at`, `stored` and `nonce_miss`; null when it is missing or broken.
 	 */
 	public function load_assets( $html_md5 ) {
-		$manifest = self::_read_json( $this->_ox_dir() . $html_md5 . self::ASSETS_EXT );
+		$manifest = self::_read_json( $this->_fpo_dir() . $html_md5 . self::ASSETS_EXT );
 		// The public .json may have been edited: only our own file names, no path leaving its folder.
 		if ( ! isset( $manifest['js'], $manifest['css'], $manifest['imgs'] ) || ! is_array( $manifest['imgs'] ) || ! is_string( $manifest['js'] ) || ! is_string( $manifest['css'] )
 			|| ! preg_match( '/^([a-f0-9]{32}\.js)?$/', $manifest['js'] ) || ! preg_match( '/^([a-f0-9]{32}\.css)?$/', $manifest['css'] ) ) {
@@ -673,7 +689,7 @@ class Optimax_Pages extends Root {
 	 * @return bool False when the manifest is missing or could not be saved.
 	 */
 	public function remember_nonces( $html_md5, $pairs ) {
-		$file     = $this->_ox_dir() . $html_md5 . self::ASSETS_EXT;
+		$file     = $this->_fpo_dir() . $html_md5 . self::ASSETS_EXT;
 		$manifest = self::_read_json( $file );
 		if ( ! $manifest ) {
 			self::debug( '❌ No asset manifest to keep nonces in [file] ' . $file );
@@ -763,7 +779,7 @@ class Optimax_Pages extends Root {
 	 * Counts for the Summary tab.
 	 *
 	 * @since 7.9.5
-	 * @return array `pages` with an OptimaX build in use, `varies` in use, `refresh` varies waiting for a rebuild.
+	 * @return array `pages` with an FPO build in use, `varies` in use, `refresh` varies waiting for a rebuild.
 	 */
 	public function stats() {
 		global $wpdb;
@@ -775,7 +791,7 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Pages with an OptimaX build in use, each with its varies.
+	 * Pages with an FPO build in use, each with its varies.
 	 *
 	 * @since 7.9.5
 	 * @param int $limit Pages to return.
@@ -833,7 +849,7 @@ class Optimax_Pages extends Root {
 	 * Queue a vary again from its build row. No user agent is sent: a build row keeps none.
 	 *
 	 * @since 7.9.5
-	 * @param int $file_id An `optimax` build row id.
+	 * @param int $file_id An `fpo` build row id.
 	 * @return int|false Queue keys added (0: its URL cannot be restored, or it is already queued); false when the queue is full or could not be saved.
 	 */
 	public function queue_vary( $file_id ) {
@@ -850,15 +866,15 @@ class Optimax_Pages extends Root {
 
 		// The stored vary is already in its 32-char-at-most form, so this is the key serve() would build.
 		$item  = [
-			'url'        => apply_filters( 'litespeed_optimax_url', $url ),
+			'url'        => apply_filters( 'litespeed_fpo_url', $url ),
 			'is_mobile'  => (bool) $row['mobile'],
 			'is_nextgen' => $row['webp'] ? $this->cls( 'Media' )->webp_support( true ) : '',
 			'vary'       => $row['vary'],
 			'url_tag'    => $url,
 			'why'        => 'bulk',
 		];
-		$queue = Optimax::cls()->load_queue( 'optimax' );
-		$max   = Optimax::cls()->max_queue_size();
+		$queue = FPO::cls()->load_queue( 'fpo' );
+		$max   = FPO::cls()->max_queue_size();
 		// Checked here: add_varies() reports a full queue only for a key not yet in it.
 		if ( count( $queue ) >= $max ) {
 			self::debug( 'Queue is full - ' . $max );
@@ -870,8 +886,8 @@ class Optimax_Pages extends Root {
 		if ( ! $added ) {
 			return 0;
 		}
-		if ( ! $this->save_queue( 'optimax', $queue ) ) {
-			Admin_Display::error( __( 'The OptimaX queue could not be saved.', 'litespeed-cache' ) );
+		if ( ! $this->save_queue( 'fpo', $queue ) ) {
+			Admin_Display::error( __( 'The FPO queue could not be saved.', 'litespeed-cache' ) );
 			return false;
 		}
 		self::debug( 'Re-queued from build row [file_id] ' . (int) $file_id );
@@ -888,9 +904,9 @@ class Optimax_Pages extends Root {
 	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `base`; null when there is none.
 	 */
 	public function load_fingerprint( $url_tag, $vary ) {
-		$filename = Data::cls()->load_url_file( $url_tag, $vary, 'optimax_src' );
-		$fp       = $filename ? self::_read_json( $this->_ox_dir() . $filename . '.json' ) : null;
-		if ( ! isset( $fp['v'], $fp['design'], $fp['lines'], $fp['items'] ) || Optimax_Sync::VERSION !== (int) $fp['v'] || ! is_array( $fp['lines'] ) || ! is_array( $fp['items'] ) ) {
+		$filename = Data::cls()->load_url_file( $url_tag, $vary, 'fpo_src' );
+		$fp       = $filename ? self::_read_json( $this->_fpo_dir() . $filename . '.json' ) : null;
+		if ( ! isset( $fp['v'], $fp['design'], $fp['lines'], $fp['items'] ) || FPO_Sync::VERSION !== (int) $fp['v'] || ! is_array( $fp['lines'] ) || ! is_array( $fp['items'] ) ) {
 			return null;
 		}
 		return $fp + [ 'patches' => 0, 'base' => '', 'nonces' => [] ];
@@ -902,7 +918,7 @@ class Optimax_Pages extends Root {
 	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
-	 * @param array  $fp      Optimax_Sync::fingerprint().
+	 * @param array  $fp      FPO_Sync::fingerprint().
 	 * @param int    $patches Times the build had its text updated.
 	 * @return bool
 	 */
@@ -910,7 +926,7 @@ class Optimax_Pages extends Root {
 		// The page's URL and vary are part of the content, so two varies never share a file.
 		$con = wp_json_encode(
 			[
-				'v'       => Optimax_Sync::VERSION,
+				'v'       => FPO_Sync::VERSION,
 				'url_tag' => $url_tag,
 				'vary'    => $vary,
 				'design'  => $fp['design'],
@@ -924,14 +940,14 @@ class Optimax_Pages extends Root {
 		);
 
 		$filecon_md5 = md5( (string) $con );
-		$static_file = $this->_ox_dir() . $filecon_md5 . '.json';
+		$static_file = $this->_fpo_dir() . $filecon_md5 . '.json';
 		if ( ! is_string( $con ) || ! File::save_atomic( $static_file, $con ) ) {
 			self::debug( '❌ Failed to save fingerprint [file] ' . $static_file );
 			return false;
 		}
 
 		$groups = self::vary_groups( $vary );
-		Data::cls()->save_url( $url_tag, $vary, 'optimax_src', $filecon_md5, dirname( $static_file ), $groups['mobile'], $groups['nextgen'] );
+		Data::cls()->save_url( $url_tag, $vary, 'fpo_src', $filecon_md5, dirname( $static_file ), $groups['mobile'], $groups['nextgen'] );
 
 		// Nothing reads a replaced fingerprint: delete it now, not after the grace period.
 		$url_id = $this->url_id( $url_tag );
@@ -958,7 +974,7 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Keep the builder stylesheets a vary's live build was cut from (Optimax_Sync::same_sheets()), each with its md5.
+	 * Keep the builder stylesheets a vary's live build was cut from (FPO_Sync::same_sheets()), each with its md5.
 	 *
 	 * Stored beside the fingerprint, not in it: a patch rewrites the fingerprint, but the build's CSS stays the same.
 	 *
@@ -984,7 +1000,7 @@ class Optimax_Pages extends Root {
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $build   The build's HTML md5: verdicts of another build are left out.
-	 * @return array `md5`: URL path => md5 of the copy; `packed`: URL path => pack_base() of the copy; `known`: Optimax_Sync::same_sheets() verdicts.
+	 * @return array `md5`: URL path => md5 of the copy; `packed`: URL path => pack_base() of the copy; `known`: FPO_Sync::same_sheets() verdicts.
 	 */
 	public function load_sheet_copies( $url_tag, $vary, $build ) {
 		$kept = self::_read_json( $this->_side_file( 'sheets', $url_tag, $vary ) );
@@ -1013,7 +1029,7 @@ class Optimax_Pages extends Root {
 	 * @return string|null Null when it cannot be read, or is over the copy limit.
 	 */
 	public static function unpack_sheet( $packed ) {
-		$css = self::unpack_base( $packed, Optimax_Sync::SHEET_COPY_MAX );
+		$css = self::unpack_base( $packed, FPO_Sync::SHEET_COPY_MAX );
 		return '' === $css ? null : $css;
 	}
 
@@ -1086,11 +1102,11 @@ class Optimax_Pages extends Root {
 	 */
 	private static function _pack_render( $key, $render ) {
 		$has = '' !== (string) $render;
-		$fp  = $has ? Optimax_Sync::fingerprint( $render ) : null;
+		$fp  = $has ? FPO_Sync::fingerprint( $render ) : null;
 		return [
 			$key  => self::pack_base( $render ),
-			'fp'  => $fp ? array_merge( $fp, [ 'v' => Optimax_Sync::VERSION ] ) : null,
-			'css' => array_filter( array_map( [ __CLASS__, 'pack_base' ], $has ? Optimax_Sync::sheet_copies( $render ) : [] ) ),
+			'fp'  => $fp ? array_merge( $fp, [ 'v' => FPO_Sync::VERSION ] ) : null,
+			'css' => array_filter( array_map( [ __CLASS__, 'pack_base' ], $has ? FPO_Sync::sheet_copies( $render ) : [] ) ),
 		];
 	}
 
@@ -1104,7 +1120,7 @@ class Optimax_Pages extends Root {
 	 */
 	private static function _unpack_render( $kept, $key ) {
 		$fp = $kept['fp'] ?? null;
-		$ok = is_array( $fp ) && isset( $fp['v'], $fp['design'], $fp['lines'], $fp['items'] ) && Optimax_Sync::VERSION === (int) $fp['v'];
+		$ok = is_array( $fp ) && isset( $fp['v'], $fp['design'], $fp['lines'], $fp['items'] ) && FPO_Sync::VERSION === (int) $fp['v'];
 		return [
 			'render' => isset( $kept[ $key ] ) ? self::unpack_base( $kept[ $key ] ) : '',
 			'fp'     => $ok ? array_diff_key( $fp, [ 'v' => 0 ] ) : null,
@@ -1121,7 +1137,7 @@ class Optimax_Pages extends Root {
 	 * @param string $base    pack_base() of the build's render.
 	 * @param string $now     The render that showed the change.
 	 * @param string $file    The build's filename (its HTML without `.html`); expire_vary() stops serving it, clean_expired() keeps it.
-	 * @param array  $same    Optimax_Sync::same_sheets() of the render: a synced result reads those sheets as its copies.
+	 * @param array  $same    FPO_Sync::same_sheets() of the render: a synced result reads those sheets as its copies.
 	 * @param array  $nonces  The render's nonce values => actions: the sync writes them into the build (sync_nonces()).
 	 * @return bool
 	 */
@@ -1158,7 +1174,7 @@ class Optimax_Pages extends Root {
 		$sync = [
 			'base' => self::unpack_base( $snap['base'] ?? '' ),
 			'now'  => self::unpack_base( $snap['now'] ?? '' ),
-			'html' => (string) File::read( $this->_ox_dir() . $snap['file'] . '.html' ),
+			'html' => (string) File::read( $this->_fpo_dir() . $snap['file'] . '.html' ),
 		];
 		return in_array( '', $sync, true ) ? null : $sync;
 	}
@@ -1253,17 +1269,17 @@ class Optimax_Pages extends Root {
 	 * @return string
 	 */
 	private function _side_file( $prefix, $url_tag, $vary ) {
-		return $this->_ox_dir() . '.' . $prefix . '-' . self::check_key( $url_tag, $vary ) . '.json';
+		return $this->_fpo_dir() . '.' . $prefix . '-' . self::check_key( $url_tag, $vary ) . '.json';
 	}
 
 	/**
-	 * This site's OptimaX folder, with a trailing slash.
+	 * This site's FPO folder, with a trailing slash.
 	 *
 	 * @since 7.9.5
 	 * @return string
 	 */
-	private function _ox_dir() {
-		return LITESPEED_STATIC_DIR . $this->_build_filepath_prefix( 'optimax' );
+	private function _fpo_dir() {
+		return LITESPEED_STATIC_DIR . $this->_build_filepath_prefix( 'fpo' );
 	}
 
 	/**
@@ -1315,7 +1331,7 @@ class Optimax_Pages extends Root {
 	 * @return void
 	 */
 	public function note_change( $url_tag, $vary ) {
-		$limit = (int) apply_filters( 'litespeed_optimax_change_limit', self::CHANGE_LIMIT );
+		$limit = (int) apply_filters( 'litespeed_fpo_change_limit', self::CHANGE_LIMIT );
 		if ( $limit <= 0 ) {
 			return;
 		}
@@ -1332,7 +1348,7 @@ class Optimax_Pages extends Root {
 			$changes = array_slice( $changes, 0, self::CHANGE_MAX - 1, true );
 		}
 		$changes[ $key ] = array_slice( array_merge( $times, [ time() ] ), -$limit );
-		// Read on a page change and on the OptimaX page only: not loaded with every request.
+		// Read on a page change and on the FPO page only: not loaded with every request.
 		add_option( self::name( 'changes' ), '', '', 'no' );
 		self::update_option( 'changes', $changes );
 	}
@@ -1350,13 +1366,13 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Every paused vary, for the OptimaX page.
+	 * Every paused vary, for the FPO page.
 	 *
 	 * @since 7.9.5
 	 * @return array check_key() => when its pause ends.
 	 */
 	public function paused_all() {
-		$limit = (int) apply_filters( 'litespeed_optimax_change_limit', self::CHANGE_LIMIT );
+		$limit = (int) apply_filters( 'litespeed_fpo_change_limit', self::CHANGE_LIMIT );
 		$until = [];
 		foreach ( $limit > 0 ? $this->_load_changes() : [] as $key => $times ) {
 			if ( count( $times ) >= $limit ) {
@@ -1388,7 +1404,7 @@ class Optimax_Pages extends Root {
 	}
 
 	/**
-	 * Record where one vary's page-change check stands, for the OptimaX page.
+	 * Record where one vary's page-change check stands, for the FPO page.
 	 *
 	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
@@ -1505,7 +1521,7 @@ class Optimax_Pages extends Root {
 			} );
 			$checks = array_slice( $checks, 0, self::CHECK_MAX, true );
 		}
-		// As self::update_option() stores it, with autoload off: read on a page change and on the OptimaX page only.
+		// As self::update_option() stores it, with autoload off: read on a page change and on the FPO page only.
 		$encoded = \json_encode( $checks ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
 		update_option( self::name( 'checks' ), false === $encoded ? $checks : $encoded, false );
 	}

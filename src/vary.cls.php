@@ -214,9 +214,9 @@ class Vary extends Root {
 			return;
 		}
 
-		// A page with an OptimaX build is served as is to every visitor: no Guest Mode on it. Last: it reads the DB.
-		if ( $this->conf( Base::O_OPTIMAX ) && $this->cls( 'Optimax' )->has_build() ) {
-			self::debug( '👒👒 Guest mode skipped: OptimaX page' );
+		// A page with an FPO build is served as is to every visitor: no Guest Mode on it. Last: it reads the DB.
+		if ( $this->conf( Base::O_FPO ) && $this->cls( 'FPO' )->has_build() ) {
+			self::debug( '👒👒 Guest mode skipped: FPO page' );
 			return;
 		}
 
@@ -543,12 +543,13 @@ class Vary extends Root {
 	 * @since 1.6.2
 	 *
 	 * @param int|false $uid          Optional user ID.
-	 * @param bool      $ignore_guest Leave Guest Mode out: a guest request gets a vary like any visitor's, and `guest_mode` is not part of it. For keys that must not depend on Guest Mode (OptimaX versions).
+	 * @param bool      $ignore_guest Leave Guest Mode out: a guest request gets a vary like any visitor's, and `guest_mode` is not part of it. For keys that must not depend on Guest Mode (FPO versions).
+	 * @param bool      $as_visitor   A guest request gets the vary a returning visitor gets under Guest Mode (`guest_mode` kept): the key the normal UCSS/CCSS read on that visit (FPO).
 	 * @return false|string False for guests when no vary needed, or hashed vary.
 	 */
-	public function finalize_default_vary( $uid = false, $ignore_guest = false ) {
+	public function finalize_default_vary( $uid = false, $ignore_guest = false, $as_visitor = false ) {
 		// Bypass vary for guests where applicable (avoid non-guest filenames for assets).
-		if ( ! $ignore_guest && defined( 'LITESPEED_GUEST' ) && LITESPEED_GUEST && ! ( $uid > 0 ) ) {
+		if ( ! $ignore_guest && ! $as_visitor && defined( 'LITESPEED_GUEST' ) && LITESPEED_GUEST && ! ( $uid > 0 ) ) {
 			return false;
 		}
 
@@ -628,11 +629,12 @@ class Vary extends Root {
 	 * @since 4.0
 	 *
 	 * @param bool $ignore_guest Leave Guest Mode out of the default vary (see finalize_default_vary()).
+	 * @param bool $as_visitor   A guest request gets a returning visitor's vary (see finalize_default_vary()).
 	 * @return string
 	 */
-	public function finalize_full_varies( $ignore_guest = false ) {
+	public function finalize_full_varies( $ignore_guest = false, $as_visitor = false ) {
 		$vary  = $this->_finalize_curr_vary_cookies( true );
-		$vary .= $this->finalize_default_vary( get_current_user_id(), $ignore_guest );
+		$vary .= $this->finalize_default_vary( get_current_user_id(), $ignore_guest, $as_visitor );
 		$vary .= $this->get_env_vary();
 		return $vary;
 	}

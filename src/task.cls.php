@@ -51,9 +51,9 @@ class Task extends Root {
 			'name' => 'litespeed_task_vpi',
 			'hook' => 'LiteSpeed\VPI::cron',
 		],
-		Base::O_OPTIMAX_CRON => [
-			'name' => 'litespeed_task_optimax',
-			'hook' => 'LiteSpeed\Optimax::cron_push',
+		Base::O_FPO_CRON => [
+			'name' => 'litespeed_task_fpo',
+			'hook' => 'LiteSpeed\FPO::cron_push',
 		],
 		Base::O_MEDIA_PLACEHOLDER_RESP_ASYNC => [
 			'name' => 'litespeed_task_lqip',

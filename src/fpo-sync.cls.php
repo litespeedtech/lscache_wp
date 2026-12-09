@@ -1,6 +1,6 @@
 <?php
 /**
- * Tells whether a page changed since its OptimaX build.
+ * Tells whether a page changed since its FPO build.
  *
  * @since   8.0
  * @package LiteSpeed
@@ -15,7 +15,7 @@ defined( 'WPINC' ) || exit();
  *
  * @since 7.9.5
  */
-class Optimax_Sync {
+class FPO_Sync {
 
 	/**
 	 * A converted copy's suffix on a convertible original: `.jpg.webp`, `.png.avif`.
@@ -293,10 +293,10 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * Write the content changes between two renders into the stored OptimaX HTML, each found there by its old value.
+	 * Write the content changes between two renders into the stored FPO HTML, each found there by its old value.
 	 *
 	 * @since 7.9.5
-	 * @param string   $html    Stored OptimaX HTML.
+	 * @param string   $html    Stored FPO HTML.
 	 * @param array    $old     Items of the render the build matches.
 	 * @param array    $now     Items of this render; same design, so same length and types.
 	 * @param callable $img_tag Maps a fresh `<img>` tag to the one to store (next-gen links).
@@ -309,7 +309,7 @@ class Optimax_Sync {
 			return false;
 		}
 
-		// Where each value sits in the OptimaX HTML, in page order.
+		// Where each value sits in the FPO HTML, in page order.
 		$found      = [];
 		$preloaded  = [];
 		$in_picture = 0;
@@ -380,11 +380,11 @@ class Optimax_Sync {
 			$cands = $found[ $type ][ $key ] ?? [];
 			$olds  = $seen[ $type ][ $key ];
 			if ( count( $cands ) !== count( $olds ) ) {
-				// A meta tag or JSON-LD price OptimaX dropped is not on the page: skipped. A price kept in fewer copies is refused.
+				// A meta tag or JSON-LD price FPO dropped is not on the page: skipped. A price kept in fewer copies is refused.
 				if ( self::TYPE_META === $type || ( self::TYPE_JSON === $type && ! $cands ) ) {
 					continue;
 				}
-				self::$why = $type . ' ' . substr( $key, 0, 120 ) . ': ' . count( $cands ) . ' in OptimaX HTML, ' . count( $olds ) . ' in the page';
+				self::$why = $type . ' ' . substr( $key, 0, 120 ) . ': ' . count( $cands ) . ' in FPO HTML, ' . count( $olds ) . ' in the page';
 				// For an attribute, where the old and new values part.
 				if ( self::TYPE_ATTR === $type ) {
 					$at         = strspn( $item[1] ^ $val, "\0" );
@@ -409,7 +409,7 @@ class Optimax_Sync {
 					self::$why = 'text inside <pre>';
 					return false;
 				}
-				// Escaped as OptimaX's serializer writes it, between the whitespace the old text had.
+				// Escaped as FPO's serializer writes it, between the whitespace the old text had.
 				$ws   = " \t\n\r\f";
 				$lead = strspn( $tok['raw'], $ws );
 				$tail = strlen( $tok['raw'] ) - strlen( rtrim( $tok['raw'], $ws ) );
@@ -470,20 +470,20 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * OptimaX's own `<img>` with this render's image URLs and changed text attributes (`alt`, `title`, an ARIA label); the rest stays.
+	 * FPO's own `<img>` with this render's image URLs and changed text attributes (`alt`, `title`, an ARIA label); the rest stays.
 	 *
 	 * @since 7.9.5
-	 * @param string $ox         OptimaX HTML's `<img>` tag.
+	 * @param string $fpo         FPO HTML's `<img>` tag.
 	 * @param string $fresh      This render's `<img>` tag, next-gen links applied.
 	 * @param string $old_tag    The `<img>` tag in the render the build matches.
 	 * @param string $new_tag    The `<img>` tag in this render.
-	 * @param array  $preloaded  Paths OptimaX preloads as images, as keys.
+	 * @param array  $preloaded  Paths FPO preloads as images, as keys.
 	 * @param bool   $in_picture Whether the tag sits inside `<picture>`.
 	 * @param array  $carried    Text attributes carried, as keys; patch() checks them against the build's CSS.
 	 * @return string|false False, with `$why`: inside `<picture>`, the LCP image (preloaded, `fetchpriority=high`), any other change.
 	 */
-	private static function patch_img( $ox, $fresh, $old_tag, $new_tag, $preloaded, $in_picture, &$carried ) {
-		$attrs = self::attrs( $ox );
+	private static function patch_img( $fpo, $fresh, $old_tag, $new_tag, $preloaded, $in_picture, &$carried ) {
+		$attrs = self::attrs( $fpo );
 		if ( $in_picture || 'high' === strtolower( trim( $attrs['fetchpriority'] ?? '' ) ) ) {
 			self::$why = $in_picture ? 'img inside <picture>' : 'img with fetchpriority=high';
 			return false;
@@ -521,26 +521,26 @@ class Optimax_Sync {
 					return false;
 				}
 			}
-			// Without a counterpart in the render, OptimaX's attribute would keep linking the old image.
+			// Without a counterpart in the render, FPO's attribute would keep linking the old image.
 			if ( empty( $new[ $name ] ) || 0 === strpos( $new[ $name ], 'data:' ) ) {
-				self::$why = 'img has ' . $name . ' in OptimaX HTML only';
+				self::$why = 'img has ' . $name . ' in FPO HTML only';
 				return false;
 			}
-			$ox = self::set_attr( $ox, $name, $new[ $name ] );
-			if ( false === $ox ) {
+			$fpo = self::set_attr( $fpo, $name, $new[ $name ] );
+			if ( false === $fpo ) {
 				return false;
 			}
 		}
 
 		foreach ( $text as $name => $val ) {
-			$ox = self::set_attr( $ox, $name, $val );
-			if ( false === $ox ) {
-				self::$why = 'img has no ' . $name . ' in OptimaX HTML';
+			$fpo = self::set_attr( $fpo, $name, $val );
+			if ( false === $fpo ) {
+				self::$why = 'img has no ' . $name . ' in FPO HTML';
 				return false;
 			}
 			$carried[ $name ] = true;
 		}
-		return $ox;
+		return $fpo;
 	}
 
 	/**
@@ -562,7 +562,7 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * A URL's path, with the next-gen suffix OptimaX appends left off.
+	 * A URL's path, with the next-gen suffix FPO appends left off.
 	 *
 	 * @since 7.9.5
 	 * @param string $url URL.
@@ -662,7 +662,7 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * Text as both renders and OptimaX's serializer agree on it: decoded, with runs of whitespace as one space.
+	 * Text as both renders and FPO's serializer agree on it: decoded, with runs of whitespace as one space.
 	 *
 	 * @since 7.9.5
 	 * @param string $raw Raw text.
@@ -1265,7 +1265,7 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * The classes OptimaX saw on elements during its render, as the build lists them: `<!--ox-classes NAME ...--><!--ox-class-patterns PATTERN ...-->`.
+	 * The classes FPO saw on elements during its render, as the build lists them: `<!--ox-classes NAME ...--><!--ox-class-patterns PATTERN ...-->`.
 	 *
 	 * Read only as that pair, right before the first `</head>`: a comment anywhere else may be the page's own.
 	 *
@@ -1631,7 +1631,7 @@ class Optimax_Sync {
 	}
 
 	/**
-	 * The value an item is found by in the OptimaX HTML.
+	 * The value an item is found by in the FPO HTML.
 	 *
 	 * @since 7.9.5
 	 * @param array $item An item.
@@ -1641,7 +1641,7 @@ class Optimax_Sync {
 		if ( self::TYPE_ATTR !== $item[0] ) {
 			return $item[2] ?? $item[1];
 		}
-		// An inline style as OptimaX's minifier writes it: no whitespace around `:` and `;`, no last `;`.
+		// An inline style as FPO's minifier writes it: no whitespace around `:` and `;`, no last `;`.
 		$val = self::mask( $item[1] );
 		return $item[2] . '=' . ( 'style' === $item[2] ? rtrim( preg_replace( '~\s*([:;])\s*~', '$1', trim( $val ) ), ';' ) : $val );
 	}

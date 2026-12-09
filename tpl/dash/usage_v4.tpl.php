@@ -18,7 +18,7 @@ $usage_titles = [
 ];
 $sub_titles   = [
 	'img_optm' => __( 'Image Optimization', 'litespeed-cache' ),
-	'optimax'  => 'OptimaX',
+	'fpo'      => 'FPO',
 ];
 // Each sub service keeps its own color slot; an unknown one uses the neutral slot 0.
 $sub_colors = [
@@ -27,7 +27,7 @@ $sub_colors = [
 	'vpi'      => 3,
 	'lqip'     => 4,
 	'img_optm' => 5,
-	'optimax'  => 6,
+	'fpo'      => 6,
 ];
 
 // The plan description is semicolon separated text, one item per line; it may carry bold tags, and the semicolon ending an HTML entity is not a separator.
