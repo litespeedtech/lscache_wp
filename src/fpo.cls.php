@@ -702,7 +702,7 @@ class FPO extends Cloud_Queue_Svc {
 	protected function _save_result( $fpo, $queue_k, $v ) {
 		if ( ! is_array( $fpo ) || empty( $fpo['html'] ) || ! is_string( $fpo['html'] ) ) {
 			// A failed build carries the service's reason where the page would be: log the start of it.
-			self::debug( '❌ No HTML in data_fpo. [got] ' . substr( is_string( $fpo ) ? $fpo : (string) wp_json_encode( $fpo ), 0, 300 ) );
+			self::debug( '❌ No HTML in data_fpo' . self::_more( '. [got] ' . substr( is_string( $fpo ) ? $fpo : (string) wp_json_encode( $fpo ), 0, 300 ) ) );
 			return false;
 		}
 		if ( isset( $fpo['imgs'] ) && ! is_array( $fpo['imgs'] ) ) {
@@ -883,7 +883,7 @@ class FPO extends Cloud_Queue_Svc {
 			$con = $this->_fetch_con( $fpo[ $ext . '_url' ], $fpo[ $ext . '_sha256' ] ?? '' );
 			// An empty body would share md5('') with every page: fail.
 			if ( '' === trim( (string) $con ) ) {
-				self::debug( '❌ Failed to fetch ' . $ext . '_url [k] ' . $queue_k );
+				self::debug2( '❌ Failed to fetch ' . $ext . '_url [k] ' . $queue_k );
 				return self::_bail( '❌ ' . $label . ' not saved; result not stored [k] ' . $queue_k );
 			}
 
@@ -1320,7 +1320,7 @@ class FPO extends Cloud_Queue_Svc {
 					}
 					return false;
 				}
-				self::debug( 'serve() hit: ' . $filepath_prefix . $filename . '.html' );
+				self::debug( 'serve() hit' . self::_more( ': ' . $filepath_prefix . $filename . '.html' ) );
 				Core::comment( 'FPO served ✅' );
 				return $fresh;
 			}
@@ -1355,7 +1355,7 @@ class FPO extends Cloud_Queue_Svc {
 		}
 		// QUIC.cloud sees no change in a sheet edited under the same URL and would keep the old used CSS.
 		if ( $this->_sheets['changed'] ) {
-			return self::_bail( 'sync: a stylesheet changed under the same URL, rebuilding instead: ' . implode( ', ', array_slice( $this->_sheets['changed'], 0, 3 ) ) );
+			return self::_bail( 'sync: a stylesheet changed under the same URL, rebuilding instead' . self::_more( ': ' . implode( ', ', array_slice( $this->_sheets['changed'], 0, 3 ) ) ) );
 		}
 		// Undo a `?ver=` bump over an unchanged file and proven next-gen copies, so the URLs match the build's; else QUIC.cloud refuses the sync.
 		$base = FPO_Pages::unpack_base( $fp['base'] );
@@ -1585,7 +1585,7 @@ class FPO extends Cloud_Queue_Svc {
 					break;
 				}
 			}
-			self::debug( 'sync: design changed ' . $where );
+			self::debug( 'sync: design changed' . self::_more( ' ' . $where ) );
 			if ( defined( 'LSCWP_LOG' ) ) {
 				foreach ( FPO_Sync::changed_sheets( $old['lines'], $now ) as $note ) {
 					self::debug2( 'sync: stylesheet changed ' . $note );
@@ -1602,7 +1602,7 @@ class FPO extends Cloud_Queue_Svc {
 			return $html;
 		}
 
-		self::debug( 'sync: content changed: ' . $changed );
+		self::debug( 'sync: content changed' . self::_more( ': ' . $changed ) );
 		$patched = $this->_patch( $html, $buffer, $old, $now, $url_tag, $vary, $changed );
 		if ( false !== $patched ) {
 			return $patched;
@@ -1676,7 +1676,7 @@ class FPO extends Cloud_Queue_Svc {
 		$patched = FPO_Sync::patch( $html, $old['items'], $now['items'], \Closure::fromCallable( [ $this, '_nextgen_img' ] ) );
 
 		if ( false === $patched ) {
-			return self::_bail( 'sync: a content change could not be placed in the FPO HTML: ' . FPO_Sync::$why );
+			return self::_bail( 'sync: a content change could not be placed in the FPO HTML' . self::_more( ': ' . FPO_Sync::$why ) );
 		}
 		// Only per-render values differed: nothing to store.
 		if ( $patched === $html ) {
@@ -2142,5 +2142,16 @@ class FPO extends Cloud_Queue_Svc {
 	private static function _skip( $why, $log = true ) {
 		$log && self::debug2( $why );
 		return false;
+	}
+
+	/**
+	 * A detail of a debug line, written at the Advanced debug level only: at Basic the line says what happened and no more.
+	 *
+	 * @since 7.9.5
+	 * @param string $detail The detail, with its separator.
+	 * @return string
+	 */
+	private static function _more( $detail ) {
+		return defined( 'LSCWP_LOG_MORE' ) ? $detail : '';
 	}
 }

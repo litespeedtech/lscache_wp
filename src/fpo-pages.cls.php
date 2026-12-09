@@ -842,6 +842,7 @@ class FPO_Pages extends Root {
 			}
 			$n += $added;
 		}
+		self::debug( 'Rebuild now: queued ' . $n );
 		return $n;
 	}
 
@@ -890,7 +891,7 @@ class FPO_Pages extends Root {
 			Admin_Display::error( __( 'The FPO queue could not be saved.', 'litespeed-cache' ) );
 			return false;
 		}
-		self::debug( 'Re-queued from build row [file_id] ' . (int) $file_id );
+		self::debug2( 'Re-queued from build row [file_id] ' . (int) $file_id );
 
 		return $added;
 	}
