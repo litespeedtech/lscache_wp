@@ -632,7 +632,8 @@ $can_page_load_time = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITESPEED
 						<div class="postbox litespeed-postbox litespeed-postbox-fpo">
 							<div class="inside">
 								<h3 class="litespeed-title">
-									<?php esc_html_e( 'FPO', 'litespeed-cache' ); ?>
+									<?php esc_html_e( 'FPO', 'litespeed-cache' ); ?>&nbsp;
+									<span class="litespeed-label-warning litespeed-label-beta"><?php esc_html_e( 'Beta', 'litespeed-cache' ); ?></span>
 									<a href="<?php echo esc_url( admin_url( 'admin.php?page=litespeed-fpo' ) ); ?>" class="litespeed-title-right-icon"><?php esc_html_e( 'More', 'litespeed-cache' ); ?></a>
 								</h3>
 								<?php if ( ! empty( $fpo_summary['last_request_fpo'] ) ) : ?>

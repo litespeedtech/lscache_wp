@@ -791,22 +791,31 @@ class FPO_Pages extends Root {
 	}
 
 	/**
-	 * Pages with an FPO build in use, each with its varies.
+	 * Pages with an FPO build in use, each with its varies: the home page first, then the page whose build or fingerprint row is newest (a new build, or the first visit after it).
 	 *
 	 * @since 7.9.5
 	 * @param int $limit Pages to return.
-	 * @return array Page URL => list of vary groups (`mobile`, `nextgen`), each with its `key` (check_key()), `action`, `cause`, `detail` and `at`.
+	 * @return array Page URL => list of vary groups (`mobile`, `nextgen`) ordered by vary, each with its `key` (check_key()), `action`, `cause`, `detail` and `at`.
 	 */
 	public function optimized( $limit ) {
 		global $wpdb;
 
-		// Derived table: MySQL can't use LIMIT in an IN subquery.
+		// The home page's url tag as FPO::get_url_tag() gives it: per page type, `front` (a static front page) or `home` (latest posts), as Utility::page_type(); else the URL as Utility::request_url() spells it (no trailing slash without pretty permalinks).
+		if ( apply_filters( 'litespeed_fpo_per_pagetype', false ) ) {
+			$home_tag = 'page' === get_option( 'show_on_front' ) && get_option( 'page_on_front' ) ? 'front' : 'home';
+		} else {
+			$home_tag = self::canonical_url( get_option( 'permalink_structure' ) ? home_url( '/' ) : home_url() );
+		}
+		$home    = $this->url_id( $home_tag );
 		$tb_url  = Data::cls()->tb( 'url' );
 		$tb_file = Data::cls()->tb( 'url_file' );
-		$q       = "SELECT u.url, f.url_id, f.vary, f.mobile, f.webp, f.filename FROM `$tb_file` f JOIN `$tb_url` u ON u.id = f.url_id
-			WHERE f.type = %d AND f.expired = 0 AND f.url_id IN ( SELECT url_id FROM ( SELECT DISTINCT url_id FROM `$tb_file` WHERE type = %d AND expired = 0 ORDER BY url_id LIMIT %d ) AS p )
-			ORDER BY u.url, f.vary";
-		$rows    = $wpdb->get_results( $wpdb->prepare( $q, self::TYPE_HTML, self::TYPE_HTML, (int) $limit ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
+		// Derived table: MySQL can't use LIMIT in an IN subquery.
+		// Newest first by the page's newest build or fingerprint row: a build whose HTML another vary already uses can keep its row (Data::save_url()), but its fingerprint holds the URL and vary, so it is always a new row.
+		$q    = "SELECT u.url, f.url_id, f.vary, f.mobile, f.webp, f.filename FROM `$tb_file` f JOIN `$tb_url` u ON u.id = f.url_id
+			JOIN ( SELECT url_id, url_id = %d AS home, MAX(id) AS last FROM `$tb_file` WHERE type IN (%d, %d) AND expired = 0 GROUP BY url_id HAVING MAX(type = %d) = 1 ORDER BY home DESC, last DESC LIMIT %d ) AS p ON p.url_id = f.url_id
+			WHERE f.type = %d AND f.expired = 0
+			ORDER BY p.home DESC, p.last DESC, f.vary";
+		$rows = $wpdb->get_results( $wpdb->prepare( $q, $home, self::TYPE_HTML, self::TYPE_SRC, self::TYPE_HTML, (int) $limit, self::TYPE_HTML ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 
 		$pages = [];
 		foreach ( (array) $rows as $r ) {

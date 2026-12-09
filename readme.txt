@@ -270,6 +270,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Cloud** Queue services send all due pages per cron run, and keep a page QUIC.cloud refused for rate limiting.
 * **Page Optimize** Fixed a duplicate key database error on long URLs. (oblivyoung)
 * **Page Optimize** Fixed images not loading on pages with a self-closing style tag in an inline SVG. (ww1way)
+* **Page Optimize** Fixed UCSS being skipped and CCSS marked as failed when a valid stylesheet starts and ends with a comment.
 * **Purge** Fixed purges made during WP-Cron not reaching the server. (PR#1109)
 * **Cloud** Fixed an empty usage response not clearing the earlier balance.
 * **Media** Fixed WebP/AVIF replacement in nested WooCommerce gallery slides.

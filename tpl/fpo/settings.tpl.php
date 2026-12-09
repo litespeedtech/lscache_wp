@@ -26,6 +26,7 @@ $this->form_action();
 			<th>
 				<?php $option_id = Base::O_FPO; ?>
 				<?php $this->title( $option_id ); ?>
+				<span class="litespeed-label-warning litespeed-label-beta"><?php esc_html_e( 'Beta', 'litespeed-cache' ); ?></span>
 			</th>
 			<td>
 				<?php $this->build_switch( $option_id ); ?>

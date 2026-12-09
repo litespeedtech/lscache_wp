@@ -30,6 +30,13 @@ class Admin_Display extends Base {
 	const LOG_TAG = '👮‍♀️';
 
 	/**
+	 * Inline style of the Beta tag in the admin menu: the menu shows on every admin page, where litespeed.css is not loaded.
+	 *
+	 * @var string
+	 */
+	const MENU_BETA_STYLE = 'display:inline-block;margin-inline-start:4px;padding:0 5px;border-radius:3px;background:#f0ad4e;color:#fff;font-size:9px;font-weight:600;line-height:16px;vertical-align:middle;';
+
+	/**
 	 * Notice class (info/blue).
 	 *
 	 * @var string
@@ -384,10 +391,15 @@ class Admin_Display extends Base {
 			if ( ! empty( $meta['scope'] ) && $meta['scope'] !== $scope ) {
 				continue;
 			}
+			$menu_title = $meta['title'];
+			// FPO ships as Beta until v8.
+			if ( 'litespeed-fpo' === $slug ) {
+				$menu_title .= '<span style="' . esc_attr( self::MENU_BETA_STYLE ) . '">' . esc_html__( 'Beta', 'litespeed-cache' ) . '</span>';
+			}
 			$hook = add_submenu_page(
 				'litespeed',
 				$meta['title'],
-				$meta['title'],
+				$menu_title,
 				$capability,
 				$slug,
 				function () use ( $slug ) {

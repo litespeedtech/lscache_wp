@@ -164,9 +164,9 @@ class UCSS extends Cloud_Queue_Svc {
 
 			if ( file_exists( $static_file ) ) {
 				self::debug2( 'existing ucss ' . $static_file );
-				// Check if is error comment inside only
+				// No CSS outside comments: QUIC.cloud answered with an error, or the file is blank.
 				$tmp = File::read( $static_file );
-				if ( '/*' === substr( $tmp, 0, 2 ) && '*/' === substr( trim( $tmp ), -2 ) ) {
+				if ( ! File::css_has_rules( $tmp ) ) {
 					self::debug2( 'existing ucss is error only: ' . $tmp );
 					Core::comment( 'QUIC.cloud UCSS bypassed due to generation error ❌ ' . $filepath_prefix . $filename . '.css' );
 					return false;

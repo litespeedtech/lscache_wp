@@ -1513,6 +1513,11 @@ body:not([class^="branch-7"]):not([class*=" branch-7"]) .litespeed-wrap .button:
 	display: none;
 }
 
+/* A status tag, not a link: no pointer on hover. */
+.litespeed-label-beta:hover {
+	cursor: default;
+}
+
 .litespeed-label-regular {
 	font-size: 1em;
 }
@@ -1677,6 +1682,21 @@ ul.litespeed-shell-body {
 /* =======================================
 			CALLOUT / NOTICE
 ======================================= */
+
+/* A warning as a title and text with a warning bar beside it: no box. */
+.litespeed-note-warning {
+	margin: 0 0 20px;
+	padding: 0 12px;
+	border-inline-start: 4px solid #dba617;
+}
+
+.litespeed-note-warning h4 {
+	margin: 0 0 0.5em;
+}
+
+.litespeed-note-warning p {
+	margin: 0;
+}
 
 .litespeed-callout {
 	margin: 1.5rem 0;
@@ -2625,22 +2645,26 @@ g.litespeed-pie_info .litespeed-pie-done {
 }
 
 .litespeed-cache_page_litespeed-img_optm .nav-tab-wrapper,
-.litespeed-cache_page_litespeed-cdn .nav-tab-wrapper {
+.litespeed-cache_page_litespeed-cdn .nav-tab-wrapper,
+.litespeed-cache_page_litespeed-fpo .nav-tab-wrapper {
 	border-bottom-color: #e5e5e5;
 }
 
 .litespeed-cache_page_litespeed-img_optm .litespeed-body,
-.litespeed-cache_page_litespeed-cdn .litespeed-body {
+.litespeed-cache_page_litespeed-cdn .litespeed-body,
+.litespeed-cache_page_litespeed-fpo .litespeed-body {
 	box-shadow: none;
 }
 
 .litespeed-cache_page_litespeed-img_optm .litespeed-wrap .nav-tab:not(.nav-tab-active),
-.litespeed-cache_page_litespeed-cdn .litespeed-wrap .nav-tab:not(.nav-tab-active) {
+.litespeed-cache_page_litespeed-cdn .litespeed-wrap .nav-tab:not(.nav-tab-active),
+.litespeed-cache_page_litespeed-fpo .litespeed-wrap .nav-tab:not(.nav-tab-active) {
 	border-bottom-color: #e5e5e5;
 }
 
 .litespeed-cache_page_litespeed-img_optm .nav-tab-active,
-.litespeed-cache_page_litespeed-cdn .nav-tab-active {
+.litespeed-cache_page_litespeed-cdn .nav-tab-active,
+.litespeed-cache_page_litespeed-fpo .nav-tab-active {
 	border-left-color: #e5e5e5;
 	border-right-color: #e5e5e5;
 	border-top-color: #e5e5e5;
@@ -2649,7 +2673,8 @@ g.litespeed-pie_info .litespeed-pie-done {
 }
 
 .litespeed-cache_page_litespeed-img_optm [data-litespeed-layout='summary'],
-.litespeed-cache_page_litespeed-cdn [data-litespeed-layout='qc'] {
+.litespeed-cache_page_litespeed-cdn [data-litespeed-layout='qc'],
+.litespeed-cache_page_litespeed-fpo [data-litespeed-layout='summary'] {
 	margin: -2px -21px -21px -21px;
 	background: #f0f0f1;
 }

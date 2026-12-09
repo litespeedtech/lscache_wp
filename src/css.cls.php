@@ -145,7 +145,7 @@ class CSS extends Cloud_Queue_Svc {
 		}
 
 		$error_tag = '';
-		if ( substr( $rules, 0, 2 ) === '/*' && substr( $rules, -2 ) === '*/' ) {
+		if ( ! File::css_has_rules( $rules ) ) {
 			Core::comment( 'QUIC.cloud CCSS bypassed due to generation error ❌' );
 			$error_tag = ' data-error="failed to generate"';
 		}
