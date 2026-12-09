@@ -38,7 +38,6 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 <div class="litespeed-flex-container litespeed-column-with-boxes">
 	<div class="litespeed-width-7-10 litespeed-column-left">
 		<div class="litespeed-column-left-inside">
-			<h3 class="litespeed-title-short"><?php esc_html_e( 'FPO', 'litespeed-cache' ); ?> <span class="litespeed-label-warning litespeed-label-beta"><?php esc_html_e( 'Beta', 'litespeed-cache' ); ?></span></h3>
 			<?php if ( $fpo_on && $fpo_tips ) : ?>
 				<div class="litespeed-callout notice notice-warning inline">
 					<p>
