@@ -92,6 +92,7 @@ class Cloud extends Base {
 	const SIGN_ACTION_ERR_DOMAINS = 'err_domains';
 	const SIGN_ACTION_IP_VALIDATE = 'ip_validate';
 	const SIGN_ACTION_PING        = 'ping';
+	const SIGN_DOMAIN_FPO         = 'fpo';
 	const CALLBACK_ERR_REQUEST    = 'litespeed_callback_request';
 	const CALLBACK_ERR_ENVELOPE   = 'litespeed_callback_envelope';
 	const CALLBACK_ERR_ACTION     = 'litespeed_callback_action';

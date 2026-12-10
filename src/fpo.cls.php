@@ -1096,8 +1096,7 @@ class FPO extends Cloud_Queue_Svc {
 	}
 
 	/**
-	 * `litespeed_control_finalize`: keep a response that gets a page without its FPO build's checks out of the public cache.
-	 * A qcbot request: serve() gives qcbot the build without the change check, so a spoofed qcbot UA could otherwise pin an old build for every visitor. Not with QUIC.cloud CDN on: its requests must stay cacheable.
+	 * `litespeed_control_finalize`: keep a response that gets a page without its FPO build out of the public cache.
 	 * A request for another destination than a document (`Sec-Fetch-Dest: image` on a page URL): serve() refuses it, and the page without FPO would be cached for every visitor.
 	 *
 	 * @since 7.9.5
@@ -1105,9 +1104,9 @@ class FPO extends Cloud_Queue_Svc {
 	 */
 	public function keep_out_of_cache() {
 		$other_dest = self::_is_static_file_request() && ! self::_is_static_file_request( false );
-		if ( ( $other_dest || ( self::_is_qcbot() && ! $this->conf( self::O_CDN_QUIC ) ) ) && $this->has_build( true ) ) {
+		if ( $other_dest && $this->has_build( true ) ) {
 			// Hard: a Force Cache URI would cache it over a plain no-cache.
-			Control::set_nocache_hard( $other_dest ? 'FPO not a document request' : 'FPO qcbot' );
+			Control::set_nocache_hard( 'FPO not a document request' );
 		}
 	}
 
@@ -1204,6 +1203,10 @@ class FPO extends Cloud_Queue_Svc {
 		if ( self::_is_static_file_request() ) {
 			return 'static file URL';
 		}
+		// QUIC.cloud's own fetch gets the ordinary render, uncached (Control::output()): no build, no comparison, no queue.
+		if ( self::is_qc_fetch() ) {
+			return 'QC fetch';
+		}
 		// Not cacheable: the stored HTML would outlive the request it was personalized for.
 		if ( ! Control::is_cacheable() ) {
 			return 'not cacheable';
@@ -1266,8 +1269,7 @@ class FPO extends Cloud_Queue_Svc {
 			$html = File::read( $static_file );
 			if ( $html ) {
 				// The 404 build is served as is: each missing URL's render differs a little, and comparing them would patch back and forth.
-				// Nor on a qcbot request: QUIC.cloud's fetcher renders differently, so it must not record, compare or confirm a change.
-				if ( ! is_404() && ! self::_is_qcbot() ) {
+				if ( ! is_404() ) {
 					$html = $this->_sync( $html, $buffer, $url_tag, $vary );
 				}
 				if ( false === $html ) {
@@ -1311,10 +1313,10 @@ class FPO extends Cloud_Queue_Svc {
 				}
 				// A patch made in this request keeps the store time.
 				$fresh = $stored ? $this->_fresh_nonces( $html, $buffer, $stored, $assets['nonce_map'] ?? [] ) : $html;
-				// A build whose nonces cannot be refreshed is never served: rebuilt once per build (not from a qcbot request); a build made by that rebuild waits for the next design change.
+				// A build whose nonces cannot be refreshed is never served: rebuilt once per build; a build made by that rebuild waits for the next design change.
 				if ( false === $fresh ) {
 					self::debug( 'Not served: an ESI nonce of the page is not in its build [url] ' . $url_tag );
-					if ( ! self::_is_qcbot() && empty( $assets['nonce_miss'] ) && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'nonce' ) ) {
+					if ( empty( $assets['nonce_miss'] ) && $this->_queue_vary( $request_url, $url_tag, $vary, true, $buffer, 'nonce' ) ) {
 						$pages->expire_vary( $url_tag, $vary );
 						Core::comment( 'FPO rebuild queued: nonces not found' );
 					}
@@ -1527,6 +1529,28 @@ class FPO extends Cloud_Queue_Svc {
 	 */
 	public function max_queue_size() {
 		return $this->_max_queue_size();
+	}
+
+	/**
+	 * Whether this request is QUIC.cloud's FPO page fetch: never cached (Control::output()) and never served or compared by FPO (_bypass_reason()).
+	 * Signed with the WPAPI key (Cloud::verify_fpo_fetch()). Until QUIC.cloud sends the signature, a `qcbot` UA with no `X-QC-FPO-Sig` header still counts with QUIC.cloud CDN off, where such requests were never cached.
+	 *
+	 * @since 7.9.5
+	 * @return bool
+	 */
+	public static function is_qc_fetch() {
+		static $is_qc_fetch = null;
+		if ( null === $is_qc_fetch ) {
+			$conf = Conf::cls();
+			if ( ! $conf->conf( self::O_FPO ) || ( defined( 'LITESPEED_DISABLE_ALL' ) && LITESPEED_DISABLE_ALL ) ) {
+				$is_qc_fetch = false;
+			} elseif ( isset( $_SERVER['HTTP_X_QC_FPO_SIG'] ) ) {
+				$is_qc_fetch = Cloud::cls()->verify_fpo_fetch();
+			} else {
+				$is_qc_fetch = self::_is_qcbot() && ! $conf->conf( self::O_CDN_QUIC );
+			}
+		}
+		return $is_qc_fetch;
 	}
 
 	/**

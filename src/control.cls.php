@@ -654,6 +654,13 @@ class Control extends Root {
 
 		$hdr = self::X_HEADER . ': ';
 
+		// QUIC.cloud's FPO page fetch: never cached, whatever forces cache; is_cacheable() is left as is so the page keeps its image replacement.
+		if ( FPO::is_qc_fetch() ) {
+			self::debug( '❌ forced no cache [reason] QUIC.cloud FPO fetch' );
+			$hdr .= 'no-cache' . $esi_hdr;
+			return $hdr;
+		}
+
 		// phpcs:ignore WordPress.NamingConventions.ValidHookName.NotLowercase
 		if ( defined( 'DONOTCACHEPAGE' ) && apply_filters( 'litespeed_const_DONOTCACHEPAGE', DONOTCACHEPAGE ) ) {
 			self::debug( '❌ forced no cache [reason] DONOTCACHEPAGE const' );

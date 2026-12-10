@@ -165,6 +165,45 @@ trait Cloud_Auth_Callback {
 	}
 
 	/**
+	 * Whether this request carries a valid WPAPI signature of QUIC.cloud's FPO page fetch: header `X-QC-FPO-Sig: <ts>:<key_id>:<signature_b64>` (key id may be empty: the whole WPAPI ring).
+	 *
+	 * Signs `fpo\n<site pk_b64>\n<ts>` like the WPAPI echo, and like it claims no nonce: a replay only gets one more uncached ordinary render (FPO::is_qc_fetch()).
+	 *
+	 * @since 7.9.5
+	 * @return bool
+	 */
+	public function verify_fpo_fetch() {
+		$site_pk = isset( $this->_summary['pk_b64'] ) && is_string( $this->_summary['pk_b64'] ) ? $this->_summary['pk_b64'] : '';
+		$header  = isset( $_SERVER['HTTP_X_QC_FPO_SIG'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_QC_FPO_SIG'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$parts   = explode( ':', $header );
+
+		list( $ts, $key_id, $sig ) = 3 === count( $parts ) ? $parts : [ '', '', '' ];
+
+		if (
+			'' === $site_pk ||
+			! preg_match( '/^\d{10}$/D', $ts ) ||
+			'' === $sig ||
+			( '' !== $key_id && ! preg_match( '/^[a-z0-9-]{1,64}$/D', $key_id ) )
+		) {
+			self::debug( 'FPO fetch not trusted: missing or invalid signature data' );
+			return false;
+		}
+
+		$diff = time() - (int) $ts;
+		if ( abs( $diff ) > self::SIGN_MAX_AGE ) {
+			self::debug( 'FPO fetch not trusted: signature expired [diff] ' . $diff );
+			return false;
+		}
+
+		if ( ! $this->_validate_signature( $sig, self::SIGN_DOMAIN_FPO . "\n" . $site_pk . "\n" . $ts, true, $key_id ) ) {
+			self::debug( 'FPO fetch not trusted: invalid signature' );
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
 	 * Validate cloud data
 	 *
 	 * @since 7.0
