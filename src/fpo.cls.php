@@ -1546,8 +1546,12 @@ class FPO extends Cloud_Queue_Svc {
 				$is_qc_fetch = false;
 			} elseif ( isset( $_SERVER['HTTP_X_QC_FPO_SIG'] ) ) {
 				$is_qc_fetch = Cloud::cls()->verify_fpo_fetch();
+				self::debug( $is_qc_fetch ? '🔒 QC fetch: signed' : 'QC fetch signature refused: treated as a visitor' );
+			} elseif ( self::_is_qcbot() ) {
+				$is_qc_fetch = ! $conf->conf( self::O_CDN_QUIC );
+				self::debug( $is_qc_fetch ? 'QC fetch: qcbot UA without signature (QUIC.cloud CDN off)' : 'qcbot UA without signature, QUIC.cloud CDN on: treated as a visitor' );
 			} else {
-				$is_qc_fetch = self::_is_qcbot() && ! $conf->conf( self::O_CDN_QUIC );
+				$is_qc_fetch = false;
 			}
 		}
 		return $is_qc_fetch;

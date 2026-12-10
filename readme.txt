@@ -264,6 +264,9 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 
 == Changelog ==
 
+= 7.9.6 - Coming soon 2026 =
+* **FPO** The debug log now shows whether a QUIC.cloud page fetch was signed.
+
 = 7.9.5 - Dec 10 2026 =
 * 🌱**FPO** (Beta) Full Page Optimization to maximize the page score.
 * **Cloud** Queue services now pause instead of dropping unsent items while an earlier request is unfinished.
