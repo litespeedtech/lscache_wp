@@ -649,6 +649,13 @@ class FPO extends Cloud_Queue_Svc {
 			'homepg'     => $this->_free_item( $v ) ? 1 : 0,
 		];
 
+		// Why this build is asked for (an FPO_Pages::CAUSES value) and what changed, as the FPO page lists it: QUIC.cloud logs it beside its own reason.
+		foreach ( [ 'why', 'why_detail' ] as $key ) {
+			if ( ! empty( $v[ $key ] ) ) {
+				$data[ $key ] = (string) $v[ $key ];
+			}
+		}
+
 		// The image sizes, so the service can build an `<img>` srcset from files WordPress already made.
 		if ( '' !== $data['is_nextgen'] && $this->_img_sizes() ) {
 			$data['img_sizes'] = $this->_img_sizes();
