@@ -41,7 +41,7 @@ $this->form_action();
 				<?php $this->build_switch( $option_id ); ?>
 				<div class="litespeed-desc">
 					<?php esc_html_e( 'Automatically process the FPO queue via cron job; each run sends every waiting page version. When off, run the queue manually from the FPO Summary tab.', 'litespeed-cache' ); ?>
-					<?php if ( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON ) : ?>
+					<?php if ( $this->conf( $option_id ) && FPO::cron_stalled() ) : ?>
 						<br /><font class="litespeed-warning"><?php esc_html_e( 'WP Cron is not running', 'litespeed-cache' ); ?></font>
 					<?php endif; ?>
 				</div>

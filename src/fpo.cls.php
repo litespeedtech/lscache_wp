@@ -323,6 +323,19 @@ class FPO extends Cloud_Queue_Svc {
 	}
 
 	/**
+	 * Whether WP Cron is not running the FPO queue: its event is overdue by more than one run.
+	 *
+	 * `DISABLE_WP_CRON` alone says nothing: a server cron may run WP Cron instead.
+	 *
+	 * @since 7.9.6
+	 * @return bool
+	 */
+	public static function cron_stalled() {
+		$next = wp_next_scheduled( 'litespeed_task_fpo' );
+		return $next && $next < time() - 15 * MINUTE_IN_SECONDS;
+	}
+
+	/**
 	 * `litespeed_fpo_pause_end` (a one-time cron event): a paused vary's page was cached without FPO; purge it so its next render is checked again.
 	 *
 	 * @since 7.9.5
