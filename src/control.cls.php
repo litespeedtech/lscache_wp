@@ -821,12 +821,14 @@ class Control extends Root {
 		// Without the server env, a non-LiteSpeed origin behind an edge cache receives the mobile split as a request header (cacheability parity only).
 		$env_vary  = isset( $_SERVER['LSCACHE_VARY_VALUE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['LSCACHE_VARY_VALUE'] ) ) : ( self::_mobile_vary_header() ? 'ismobile' : '' );
 		$is_mobile = self::is_mobile();
+		// Themes render with wp_is_mobile() (case-sensitive) while the server splits with [NC]: cache the page only in the bucket both agree on.
+		$wp_mobile = wp_is_mobile();
 		if ( $env_vary && false !== strpos( $env_vary, 'ismobile' ) ) {
-			if ( ! $is_mobile && ! $is_mobile_conf ) {
+			if ( ! $is_mobile_conf && ( ! $is_mobile || ! $wp_mobile ) ) {
 				self::set_nocache_hard( 'is not mobile' );
 				return;
 			}
-		} elseif ( $is_mobile || $is_mobile_conf ) {
+		} elseif ( $is_mobile || $wp_mobile || $is_mobile_conf ) {
 			self::set_nocache_hard( 'is mobile' );
 			return;
 		}
