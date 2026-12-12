@@ -141,6 +141,7 @@ class Core extends Root {
 			// HTTP cron after litespeed_finish_request can't send headers: deliver an earlier queue now, before this run's purges overwrite it
 			self::kick_purge_queue();
 		} elseif ( ! defined( 'LITESPEED_CLI' ) ) {
+			$this->maybe_reset_opcache();
 			$purge_queue = Purge::get_option( Purge::DB_QUEUE );
 			if ( $purge_queue && '-1' !== $purge_queue ) {
 				$this->http_header( $purge_queue );
@@ -179,6 +180,32 @@ class Core extends Root {
 			Debug2::debug( '[ESI] Overwrite wp_create_nonce()' );
 			litespeed_define_nonce_func();
 		}
+	}
+
+	/**
+	 * Reset OPcache in web PHP for `wp litespeed-purge opcache`.
+	 *
+	 * @since 7.9.6
+	 */
+	private function maybe_reset_opcache() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		if ( ! wp_doing_ajax() || ! isset( $_POST['litespeed_opcache_token'] ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$token  = wp_unslash( $_POST['litespeed_opcache_token'] );
+		$stored = Purge::get_option( Purge::DB_OPCACHE_TOKEN, [] );
+		if ( empty( $stored['token'] ) || ! is_string( $stored['token'] ) || time() > (int) ( $stored['expires'] ?? 0 ) ) {
+			Purge::delete_option( Purge::DB_OPCACHE_TOKEN );
+			wp_send_json( [ 'opcache' => 'denied' ], 403 );
+		}
+		if ( ! is_string( $token ) || ! hash_equals( $stored['token'], $token ) ) {
+			wp_send_json( [ 'opcache' => 'denied' ], 403 );
+		}
+		if ( ! delete_option( Purge::name( Purge::DB_OPCACHE_TOKEN ) ) ) {
+			wp_send_json( [ 'opcache' => 'failed' ] );
+		}
+		wp_send_json( [ 'opcache' => ! ini_get( 'opcache.enable' ) ? 'disabled' : ( Purge::cls()->purge_all_opcache( true ) ? 'reset' : 'failed' ) ] );
 	}
 
 	/**

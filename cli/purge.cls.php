@@ -18,6 +18,10 @@ use WP_CLI;
  */
 class Purge {
 
+	const OPCACHE_TOKEN_BYTES = 16;
+	const OPCACHE_TOKEN_TTL   = 60;
+	const OPCACHE_TIMEOUT     = 30;
+
 	/**
 	 * List all site domains and ids on the network.
 	 *
@@ -73,6 +77,33 @@ class Purge {
 		$this->dispatch( $action );
 		$this->kick_or_fail();
 		WP_CLI::success( __( 'Purge all sent to the web server.', 'litespeed-cache' ) );
+	}
+
+	/**
+	 * Resets OPcache in web PHP, which WP-CLI does not share.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     # Reset OPcache in web PHP after deploying PHP files.
+	 *     $ wp litespeed-purge opcache
+	 *
+	 * @since 7.9.6
+	 */
+	public function opcache() {
+		$token = bin2hex( random_bytes( self::OPCACHE_TOKEN_BYTES ) );
+		if ( ! \LiteSpeed\Purge::update_option( \LiteSpeed\Purge::DB_OPCACHE_TOKEN, [ 'token' => $token, 'expires' => time() + self::OPCACHE_TOKEN_TTL ] ) ) {
+			WP_CLI::error( 'Could not store the one-time OPcache token.' );
+		}
+		$response = wp_safe_remote_post( admin_url( 'admin-ajax.php' ), [ 'body' => [ 'litespeed_opcache_token' => $token ], 'timeout' => self::OPCACHE_TIMEOUT, 'redirection' => 0 ] );
+		\LiteSpeed\Purge::delete_option( \LiteSpeed\Purge::DB_OPCACHE_TOKEN );
+		$code  = (int) wp_remote_retrieve_response_code( $response );
+		$body  = json_decode( wp_remote_retrieve_body( $response ), true );
+		$state = 200 === $code && is_array( $body ) && is_string( $body['opcache'] ?? null ) ? $body['opcache'] : '';
+		if ( 'reset' === $state || 'disabled' === $state ) {
+			WP_CLI::success( 'OPcache in web PHP: ' . $state );
+		} else {
+			WP_CLI::error( 'Could not reset OPcache in web PHP: ' . ( is_wp_error( $response ) ? $response->get_error_message() : trim( 'HTTP ' . $code . ' ' . $state ) ) );
+		}
 	}
 
 	/**

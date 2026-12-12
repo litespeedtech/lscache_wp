@@ -57,6 +57,7 @@ class Purge extends Base {
 	const X_HEADER2            = 'X-LiteSpeed-Purge2';
 	const DB_QUEUE             = 'queue';
 	const DB_QUEUE2            = 'queue2';
+	const DB_OPCACHE_TOKEN     = 'opcache_token';
 	const UPGRADE_PURGE_HEADER = 'X-LiteSpeed-Purge2: public,*';
 
 	/**
@@ -294,7 +295,7 @@ class Purge extends Base {
 		$shared = ! is_multisite() || defined( 'LITESPEED_CLI' ) || ( defined( 'LSWCP_EMPTYCACHE' ) && LSWCP_EMPTYCACHE ) || ( did_action( 'plugins_loaded' ) && current_user_can( 'manage_network_options' ) );
 		if ( $shared ) {
 			$this->_purge_all_object( true );
-			$this->purge_all_opcache( true );
+			defined( 'LITESPEED_CLI' ) || $this->purge_all_opcache( true );
 		}
 
 		if ( $this->conf( self::O_CDN_CLOUDFLARE ) && $this->conf( self::O_CDN_CLOUDFLARE_CLEAR ) ) {
@@ -308,7 +309,7 @@ class Purge extends Base {
 		if ( ! defined( 'LITESPEED_PURGE_SILENT' ) ) {
 			// Defer to `after_setup_theme` when the purge runs earlier (e.g. conf upgrade at include time), else the `__()` fires the WP 6.7+ `_load_textdomain_just_in_time` notice.
 			$notify = function () use ( $shared ) {
-				Admin_Display::success( $shared ? __( 'Purged all caches successfully.', 'litespeed-cache' ) : __( 'Purged site caches successfully. Shared object cache and OPcache were not purged.', 'litespeed-cache' ) );
+				Admin_Display::success( $shared ? ( defined( 'LITESPEED_CLI' ) ? __( 'Purged all caches except OPcache.', 'litespeed-cache' ) : __( 'Purged all caches successfully.', 'litespeed-cache' ) ) : __( 'Purged site caches successfully. Shared object cache and OPcache were not purged.', 'litespeed-cache' ) );
 			};
 			if ( did_action( 'after_setup_theme' ) ) {
 				$notify();
