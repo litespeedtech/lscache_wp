@@ -904,8 +904,6 @@ class ESI extends Root {
 	 * @since 1.1.3
 	 */
 	public function load_admin_bar_block( $params ) {
-		global $wp_the_query;
-
 		if (!empty($params['ref'])) {
 			$ref_qs = parse_url($params['ref'], PHP_URL_QUERY);
 			if (!empty($ref_qs)) {
@@ -919,8 +917,8 @@ class ESI extends Root {
 			}
 		}
 
-		// Needed when permalink structure is "Plain"
-		if (!isset($wp_the_query)) {
+		// The main query ran without the page's query vars (e.g. ?page_id=, previews): rerun it so the admin bar matches the page
+		if (!empty($ref_qs_arr)) {
 			wp();
 		}
 
