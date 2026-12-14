@@ -524,17 +524,33 @@ class Object_Cache extends Root {
 	 */
 	private function _reconnect( $cfg ) {
 		$this->debug_oc( 'Reconnecting' );
+		/**
+		 * Filters whether a whole object-cache flush is performed while reconnecting.
+		 *
+		 * Defaults to true to preserve the previous behaviour. On a shared Redis
+		 * instance (several sites/databases), flushing the whole DB on a worker
+		 * reconnect discards unrelated sites' warm cache; integrators can disable
+		 * this and rely on TTL/targeted invalidation instead.
+		 *
+		 * @since 7.9.5
+		 *
+		 * @param bool  $flush Whether to flush the backend on reconnect.
+		 * @param array $cfg   Reconnect configuration.
+		 */
+		$flush_on_reconnect = (bool) apply_filters( 'litespeed_oc_flush_on_reconnect', true, $cfg );
 		if ( isset( $this->_conn ) ) {
 			// error_log( 'Object: Quitting existing connection!' );
 			$this->debug_oc( 'Quitting existing connection' );
-			$this->flush();
+			if ( $flush_on_reconnect ) {
+				$this->flush();
+			}
 			$this->_conn = null;
 			$this->cls( false, true );
 		}
 
 		$cls = $this->cls( false, false, $cfg );
 		$cls->_connect();
-		if ( isset( $cls->_conn ) ) {
+		if ( isset( $cls->_conn ) && $flush_on_reconnect ) {
 			$cls->flush();
 		}
 	}
