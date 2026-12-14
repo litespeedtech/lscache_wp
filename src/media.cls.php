@@ -774,6 +774,34 @@ class Media extends Root {
 	}
 
 	/**
+	 * QUIC.cloud's signed FPO fetch of `before_optm`: next-gen image URLs only, marked with `X-LiteSpeed-FPO-Fetch`.
+	 *
+	 * @since 7.9.6
+	 */
+	public function qc_fetch_init() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( ! isset( $_SERVER['HTTP_X_QC_FPO_SIG'] ) || empty( $_GET[ Router::ACTION ] ) || 'before_optm' !== $_GET[ Router::ACTION ] || ! FPO::is_qc_fetch() ) {
+			return;
+		}
+		if ( $this->webp_support() ) {
+			add_filter( 'wp_calculate_image_srcset', [ $this, 'webp_srcset' ], 988 );
+		}
+		add_filter( 'litespeed_buffer_before', [ $this, 'qc_fetch_finalize' ] );
+	}
+
+	/**
+	 * Replace next-gen image URLs in QUIC.cloud's FPO fetch.
+	 *
+	 * @since 7.9.6
+	 * @param string $content Buffer.
+	 * @return string
+	 */
+	public function qc_fetch_finalize( $content ) {
+		headers_sent() || header( 'X-LiteSpeed-FPO-Fetch: ' . ( $this->webp_support() ? $this->_sys_format : 'none' ) );
+		return $this->webp_support() ? $this->_replace_buffer_img_webp( $content ) : $content;
+	}
+
+	/**
 	 * Detect if browser supports next-gen format.
 	 *
 	 * @return bool

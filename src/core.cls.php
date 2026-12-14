@@ -340,6 +340,8 @@ class Core extends Root {
 
 			// Load cron tasks
 			$this->cls( 'Task' )->init();
+		} else {
+			$this->cls( 'Media' )->qc_fetch_init();
 		}
 
 		// Load litespeed actions

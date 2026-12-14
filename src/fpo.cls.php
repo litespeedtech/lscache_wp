@@ -647,6 +647,7 @@ class FPO extends Cloud_Queue_Svc {
 			'is_nextgen' => $this->cls( 'Media' )->webp_support( true ),
 			'optm_ori'   => $this->conf( self::O_IMG_OPTM_ORI ) ? 1 : 0,
 			'homepg'     => $this->_free_item( $v ) ? 1 : 0,
+			'fetch_once' => 1,
 		];
 
 		// Why this build is asked for (an FPO_Pages::CAUSES value) and what changed, as the FPO page lists it: QUIC.cloud logs it beside its own reason.

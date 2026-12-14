@@ -267,6 +267,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 = 7.9.6 - Coming soon 2026 =
 * **FPO** The debug log now shows whether a QUIC.cloud page fetch was signed.
 * **CLI** New `wp litespeed-purge opcache` resets OPcache in web PHP; `wp litespeed-purge all` no longer tries it from CLI. (ignacyhologa #1116)
+* **FPO** QUIC.cloud can build a page from one fetch: its signed `before_optm` fetch now gets next-gen image URLs.
 
 = 7.9.5 - Dec 10 2026 =
 * 🌱**FPO** (Beta) Full Page Optimization to maximize the page score.
