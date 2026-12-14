@@ -18,7 +18,7 @@ $queue           = $this->load_queue( 'fpo' );
 $fpo_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_FPO );
 $fpo_on          = (bool) $this->conf( Base::O_FPO );
 $fpo_cron        = (bool) $this->conf( Base::O_FPO_CRON );
-$wp_cron_off     = defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON;
+$cron_stalled    = $fpo_cron && FPO::cron_stalled();
 if ( $fpo_on ) {
 	// One batch per view, so builds past their grace period still go with the cron off and the queue empty.
 	$this->cls( 'FPO_Pages' )->sweep_expired();
@@ -196,9 +196,9 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 					FPO
 				</p>
 				<p>
-					<span class="<?php echo $fpo_cron ? esc_attr( $wp_cron_off ? 'litespeed-label-warning' : 'litespeed-label-success' ) : 'litespeed-label-danger'; ?> litespeed-label-dashboard"><?php echo $fpo_cron ? esc_html__( 'ON', 'litespeed-cache' ) : esc_html__( 'OFF', 'litespeed-cache' ); ?></span>
+					<span class="<?php echo $fpo_cron ? esc_attr( $cron_stalled ? 'litespeed-label-warning' : 'litespeed-label-success' ) : 'litespeed-label-danger'; ?> litespeed-label-dashboard"><?php echo $fpo_cron ? esc_html__( 'ON', 'litespeed-cache' ) : esc_html__( 'OFF', 'litespeed-cache' ); ?></span>
 					<?php esc_html_e( 'FPO Cron', 'litespeed-cache' ); ?>
-					<?php if ( $fpo_cron && $wp_cron_off ) : ?>
+					<?php if ( $cron_stalled ) : ?>
 						<span class="litespeed-warning"> - <?php esc_html_e( 'WP Cron is not running', 'litespeed-cache' ); ?></span>
 						<?php if ( $fpo_on ) : ?>
 							<br /><br /><a href="<?php echo esc_url( Utility::build_url( Router::ACTION_FPO, FPO::TYPE_RUN_CRON ) ); ?>" class="button button-secondary"><?php esc_html_e( 'Run Cron now', 'litespeed-cache' ); ?></a>
