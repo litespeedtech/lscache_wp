@@ -1644,6 +1644,14 @@ class FPO extends Cloud_Queue_Svc {
 			return $this->_to_qc( $url_tag, $vary, 'design: ' . $where );
 		}
 
+		// A value that changes on every render keeps the build's: neither compared nor patched.
+		foreach ( $old['random'] as $i ) {
+			if ( isset( $old['items'][ $i ], $now['items'][ $i ] ) ) {
+				$now['items'][ $i ] = $old['items'][ $i ];
+			}
+		}
+		$now['random'] = $old['random'];
+
 		$changed = FPO_Sync::changed_item( $old['items'], $now['items'] );
 
 		// Only per-render values differed (an image's id): the build as is.
@@ -1656,7 +1664,50 @@ class FPO extends Cloud_Queue_Svc {
 		if ( false !== $patched ) {
 			return $patched;
 		}
+		if ( $this->_learn_random( $old, $now, $url_tag, $vary ) ) {
+			return $html;
+		}
 		return $this->_to_qc( $url_tag, $vary, 'content: ' . $changed );
+	}
+
+	/**
+	 * A change patch() found nowhere in the FPO HTML: the value differed already between the render the build was made from and the stored one.
+	 * Such a value waits one render. Changed again, it changes on every render (a plugin's random id) and keeps the build's from now on;
+	 * kept, it is an edit, for QUIC.cloud. The build is served meanwhile.
+	 *
+	 * @since 7.9.6
+	 * @param array  $old     Stored fingerprint.
+	 * @param array  $now     This render's fingerprint.
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @return bool True when the build is served as is; false for QUIC.cloud.
+	 */
+	private function _learn_random( $old, $now, $url_tag, $vary ) {
+		$i = FPO_Sync::$absent;
+		if ( null === $i || ! isset( $now['items'][ $i ] ) ) {
+			return false;
+		}
+
+		$sig     = md5( (string) wp_json_encode( FPO_Sync::sig( $now['items'][ $i ] ) ) );
+		$pending = $old['pending'][ $i ] ?? '';
+		if ( $sig === $pending ) {
+			self::debug( 'sync: item ' . $i . ' not in the FPO HTML kept its new value: an edit' );
+			return false;
+		}
+
+		if ( '' === $pending ) {
+			$old['pending'][ $i ] = $sig;
+			$note                 = 'waits one render';
+		} else {
+			unset( $old['pending'][ $i ] );
+			$old['random'][] = $i;
+			$note            = 'changes on every render: the build keeps its value';
+		}
+		if ( ! $this->cls( 'FPO_Pages' )->save_fingerprint( $url_tag, $vary, $old, (int) $old['patches'] ) ) {
+			return false;
+		}
+		self::debug( 'sync: item ' . $i . ' not in the FPO HTML ' . $note . self::_more( ': ' . FPO_Sync::$why ) );
+		return true;
 	}
 
 	/**
