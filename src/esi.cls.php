@@ -26,6 +26,7 @@ class ESI extends Root {
 	private $_esi_preserve_list  = array();
 	private $_nonce_actions      = array( -1 => '' ); // val is cache control
 	private $_esi_invalid        = false; // True when this ESI request failed signature validation.
+	private $admin_bar_ref       = null;
 
 	const QS_ACTION = 'lsesi';
 	const QS_PARAMS = 'esi';
@@ -285,6 +286,11 @@ class ESI extends Root {
 	 * @access   private
 	 */
 	private function _register_esi_actions() {
+		if ( Delegated_Purge::enabled() ) {
+			// Themes can run these hooks before the ESI template takes over.
+			self::_remove_default_admin_bar_hooks();
+		}
+
 		if ( ! $this->is_valid_request() ) {
 			Control::set_nocache_hard( 'invalid ESI signature' );
 			// Serve an empty, comment-free ESI response instead of the theme page; never publish the unverified block ID.
@@ -388,8 +394,7 @@ class ESI extends Root {
 
 		// Add admin_bar esi
 		if (Router::is_logged_in()) {
-			remove_action('wp_body_open', 'wp_admin_bar_render', 0); // Remove default Admin bar. Fix https://github.com/elementor/elementor/issues/25198
-			remove_action('wp_footer', 'wp_admin_bar_render', 1000);
+			self::_remove_default_admin_bar_hooks();
 			add_action('wp_footer', array( $this, 'sub_admin_bar_block' ), 1000);
 		}
 
@@ -397,6 +402,16 @@ class ESI extends Root {
 		if (!Router::is_ajax() && Vary::has_vary()) {
 			add_filter('comment_form_defaults', array( $this, 'register_comment_form_actions' ));
 		}
+	}
+
+	/**
+	 * Stop WordPress rendering the toolbar automatically when ESI handles it.
+	 *
+	 * @return void
+	 */
+	private static function _remove_default_admin_bar_hooks() {
+		remove_action('wp_body_open', 'wp_admin_bar_render', 0); // See https://github.com/elementor/elementor/issues/25198
+		remove_action('wp_footer', 'wp_admin_bar_render', 1000);
 	}
 
 	/**
@@ -854,7 +869,16 @@ class ESI extends Root {
 	public function sub_admin_bar_block() {
 		global $wp_admin_bar;
 
+		$delegation_enabled = Delegated_Purge::enabled();
 		if (!is_admin_bar_showing() || !is_object($wp_admin_bar)) {
+			if ($delegation_enabled) {
+				$preference = get_user_option('show_admin_bar_front');
+				if (false === $preference || 'true' === $preference) {
+					// The cached parent would lack the toolbar include for another viewer in this vary group.
+					Control::set_nocache_hard('delegated purge admin-bar visibility');
+					Delegated_Purge::protect_toolbar_http();
+				}
+			}
 			return;
 		}
 
@@ -862,6 +886,9 @@ class ESI extends Root {
 		$params = array(
 			'ref' => $_SERVER['REQUEST_URI'],
 		);
+		if ($delegation_enabled && !Delegated_Purge::protect_toolbar_http()) {
+			$params['skip_delegated_purge'] = true;
+		}
 
 		echo $this->sub_esi_block('admin-bar', 'adminbar', $params);
 	}
@@ -904,7 +931,7 @@ class ESI extends Root {
 	 * @since 1.1.3
 	 */
 	public function load_admin_bar_block( $params ) {
-		if (!empty($params['ref'])) {
+		if (is_string($params['ref'] ?? null) && '' !== $params['ref']) {
 			$ref_qs = parse_url($params['ref'], PHP_URL_QUERY);
 			if (!empty($ref_qs)) {
 				parse_str($ref_qs, $ref_qs_arr);
@@ -922,7 +949,20 @@ class ESI extends Root {
 			wp();
 		}
 
-		wp_admin_bar_render();
+		// The signed block payload identifies the parent even when REQUEST_URI is still the ESI endpoint.
+		if (defined('LSCACHE_IS_ESI') && 'admin-bar' === LSCACHE_IS_ESI && doing_action('litespeed_esi_load-admin-bar') && Delegated_Purge::enabled()) {
+			Control::set_nocache_hard('delegated purge admin-bar ESI');
+			if (empty($params['skip_delegated_purge'])) {
+				$this->admin_bar_ref = is_string($params['ref'] ?? null) ? wp_unslash($params['ref']) : '';
+			}
+		}
+
+		try {
+			wp_admin_bar_render();
+		} finally {
+			$this->admin_bar_ref = null;
+		}
+
 		if (!$this->conf(Base::O_ESI_CACHE_ADMBAR)) {
 			Control::set_nocache('build-in set to not cacheable');
 		} else {
@@ -931,6 +971,15 @@ class ESI extends Root {
 		}
 
 		defined('LSCWP_LOG') && self::debug('ESI: adminbar ref: ' . $_SERVER['REQUEST_URI']);
+	}
+
+	/**
+	 * Get the signed parent reference while rendering a block that permits delegation.
+	 *
+	 * @return string|null Empty if the parent is missing, null outside the permitted render.
+	 */
+	public function admin_bar_ref() {
+		return $this->admin_bar_ref;
 	}
 
 	/**
