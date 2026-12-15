@@ -145,6 +145,13 @@ class Purge extends Base {
 		// Purge post only when status is/was publish.
 		add_action( 'transition_post_status', [ $this, 'purge_publish' ], 10, 3 );
 
+		// transition_post_status only sees the new author and date.
+		add_action( 'post_updated', [ $this, 'purge_updated' ], 10, 3 );
+
+		// Terms can change before, after or independently of transition_post_status.
+		add_action( 'added_term_relationship', [ $this, 'purge_post_terms' ], 10, 3 );
+		add_action( 'delete_term_relationships', [ $this, 'purge_post_terms' ], 10, 3 );
+
 		add_action( 'wp_update_comment_count', [ $this, 'purge_feeds' ] );
 
 		if ( $this->conf( self::O_OPTM_UCSS ) ) {
@@ -167,6 +174,71 @@ class Purge extends Base {
 		}
 
 		$this->_purge_post( (int) $post->ID );
+	}
+
+	/**
+	 * Purge archives and adjacent posts affected by author or date changes.
+	 *
+	 * @param int      $post_id     Post ID.
+	 * @param \WP_Post $post_after  Post object following the update.
+	 * @param \WP_Post $post_before Post object before the update.
+	 * @return void
+	 */
+	public function purge_updated( $post_id, $post_after, $post_before ) {
+		if ( 'publish' !== $post_before->post_status || $this->conf( self::O_PURGE_POST_ALL ) || $this->_skip_non_viewable( $post_id ) ) {
+			return;
+		}
+
+		$purge_tags = [];
+		if ( $post_after->post_author !== $post_before->post_author && $this->conf( self::O_PURGE_POST_AUTHOR ) ) {
+			$purge_tags[] = Tag::TYPE_AUTHOR . $post_before->post_author;
+		}
+		if ( $post_after->post_date !== $post_before->post_date ) {
+			$purge_tags = array_merge( $purge_tags, $this->_get_purge_tags_by_date( $post_before ) );
+		}
+
+		self::add( $purge_tags );
+	}
+
+	/**
+	 * Purge term and ancestor archives when a published post gains or loses a term.
+	 *
+	 * @param int       $post_id  Post ID.
+	 * @param int|int[] $tt_ids   Term taxonomy ID(s).
+	 * @param string    $taxonomy Taxonomy slug.
+	 * @return void
+	 */
+	public function purge_post_terms( $post_id, $tt_ids, $taxonomy ) {
+		if ( ( ! $this->conf( self::O_PURGE_POST_TERM ) && ! $this->conf( self::O_PURGE_POST_ALL ) ) || ! is_taxonomy_viewable( $taxonomy ) ) {
+			return;
+		}
+
+		// WordPress may request removal of terms not assigned to the post.
+		$terms = get_terms(
+			[
+				'term_taxonomy_id'       => $tt_ids,
+				'object_ids'             => 'delete_term_relationships' === current_action() ? $post_id : null,
+				'get'                    => 'all',
+				'update_term_meta_cache' => false,
+				'suppress_filter'        => true,
+			]
+		);
+
+		$purge_tags = [];
+		foreach ( $terms as $term ) {
+			$purge_tags = array_merge( $purge_tags, $this->_get_purge_tags_by_term( $term ) );
+		}
+
+		// Deleting a term fires this hook for each associated post.
+		// Skip the post lookup if all affected archive tags are already queued.
+		if ( ! array_diff( $this->_prepend_bid( $purge_tags ), $this->_blog_tags( $this->_pub_purge ) ) || 'publish' !== get_post_status( $post_id ) ) {
+			return;
+		}
+		if ( ! is_object_in_taxonomy( get_post_type( $post_id ), $taxonomy ) || $this->_skip_non_viewable( $post_id ) ) {
+			return;
+		}
+
+		self::add( $purge_tags );
 	}
 
 	/**
@@ -1476,15 +1548,9 @@ class Purge extends Base {
 	 * @return array<int,string>
 	 */
 	private function _get_purge_tags_by_post( $post_id ) {
-		// Built-in templates and styles can affect public pages without a public URL.
 		$the_post          = get_post( $post_id );
 		$post_type         = $the_post ? $the_post->post_type : '';
-		$post_type_obj     = $post_type ? get_post_type_object( $post_type ) : null;
-		$skip_non_viewable = false;
-		if ( $post_type_obj && ! $post_type_obj->_builtin && ! is_post_type_viewable( $post_type_obj ) ) {
-			// Non-public CPTs purge only their own tag; return false to purge related pages too.
-			$skip_non_viewable = apply_filters( 'litespeed_purge_post_skip_non_viewable', true, $post_id );
-		}
+		$skip_non_viewable = $this->_skip_non_viewable( $post_id );
 
 		if ( ! $skip_non_viewable && $this->conf( self::O_PURGE_POST_ALL ) ) {
 			return [ '*' ];
@@ -1513,34 +1579,14 @@ class Purge extends Base {
 			$purge_tags[] = Tag::TYPE_WIDGET . $recent_posts->id;
 		}
 
-		// get adjacent posts id as related post tag
-		if ( 'post' === $post_type ) {
-			global $post;
-			$previous_global_post = $post;
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core's adjacent-post API reads only the global; restore it right after.
-			$post      = $the_post;
-			$prev_post = get_previous_post();
-			$next_post = get_next_post();
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the caller's query context.
-			$post = $previous_global_post;
-			if ( ! empty( $prev_post->ID ) ) {
-				$purge_tags[] = Tag::TYPE_POST . $prev_post->ID;
-				self::debug( '--------purge_tags prev is: ' . $prev_post->ID );
-			}
-			if ( ! empty( $next_post->ID ) ) {
-				$purge_tags[] = Tag::TYPE_POST . $next_post->ID;
-				self::debug( '--------purge_tags next is: ' . $next_post->ID );
-			}
-		}
-
 		if ( $this->conf( self::O_PURGE_POST_TERM ) ) {
 			$taxonomies = get_object_taxonomies( $post_type );
 			// self::debug('purge by post, check tax = ' . var_export($taxonomies, true));
 			foreach ( $taxonomies as $tax ) {
 				$terms = get_the_terms( $post_id, $tax );
-				if ( ! empty( $terms ) ) {
+				if ( is_array( $terms ) ) {
 					foreach ( $terms as $term ) {
-						$purge_tags[] = Tag::TYPE_ARCHIVE_TERM . $term->term_id;
+						$purge_tags = array_merge( $purge_tags, $this->_get_purge_tags_by_term( $term ) );
 					}
 				}
 			}
@@ -1576,8 +1622,44 @@ class Purge extends Base {
 			$purge_tags[] = Tag::TYPE_PAGES_WITH_RECENT_POSTS;
 		}
 
+		if ( $the_post ) {
+			$purge_tags = array_merge( $purge_tags, $this->_get_purge_tags_by_date( $the_post ) );
+		}
+
+		return array_unique( array_filter( $purge_tags ) );
+	}
+
+	/**
+	 * Get purge tags for date archives and adjacent posts.
+	 *
+	 * @param \WP_Post $the_post Post object.
+	 * @return array<int,string>
+	 */
+	private function _get_purge_tags_by_date( $the_post ) {
+		$purge_tags = [];
+
+		// get adjacent posts id as related post tag
+		if ( 'post' === $the_post->post_type ) {
+			global $post;
+			$previous_global_post = $post;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core's adjacent-post API reads only the global; restore it right after.
+			$post      = $the_post;
+			$prev_post = get_previous_post();
+			$next_post = get_next_post();
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the caller's query context.
+			$post = $previous_global_post;
+			if ( ! empty( $prev_post->ID ) ) {
+				$purge_tags[] = Tag::TYPE_POST . $prev_post->ID;
+				self::debug( '--------purge_tags prev is: ' . $prev_post->ID );
+			}
+			if ( ! empty( $next_post->ID ) ) {
+				$purge_tags[] = Tag::TYPE_POST . $next_post->ID;
+				self::debug( '--------purge_tags next is: ' . $next_post->ID );
+			}
+		}
+
 		// Archive queries use the stored local post date, not its UTC counterpart.
-		$date = $the_post ? str_replace( '-', '', substr( $the_post->post_date, 0, 10 ) ) : '';
+		$date = str_replace( '-', '', substr( $the_post->post_date, 0, 10 ) );
 		if ( preg_match( '/\A[0-9]{8}\z/', $date ) ) {
 			if ( $this->conf( self::O_PURGE_POST_DATE ) ) {
 				$purge_tags[] = Tag::TYPE_ARCHIVE_DATE . $date;
@@ -1590,7 +1672,39 @@ class Purge extends Base {
 			}
 		}
 
-		return array_unique( array_filter( $purge_tags ) );
+		return $purge_tags;
+	}
+
+	/**
+	 * Whether to skip purging related pages for a non-public custom post type.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return bool
+	 */
+	private function _skip_non_viewable( $post_id ) {
+		// Built-in templates and styles can affect public pages without a public URL.
+		$post_type_obj = get_post_type_object( (string) get_post_type( $post_id ) );
+		if ( $post_type_obj && ! $post_type_obj->_builtin && ! is_post_type_viewable( $post_type_obj ) ) {
+			// Non-public CPTs purge only their own tag; return false to purge related pages too.
+			return (bool) apply_filters( 'litespeed_purge_post_skip_non_viewable', true, $post_id );
+		}
+
+		return false;
+	}
+
+	/**
+	 * Get purge tags for a term archive and its ancestor archives.
+	 *
+	 * @param \WP_Term $term Term object.
+	 * @return array<int,string>
+	 */
+	private function _get_purge_tags_by_term( $term ) {
+		$purge_tags = [ Tag::TYPE_ARCHIVE_TERM . $term->term_id ];
+		foreach ( get_ancestors( $term->term_id, $term->taxonomy, 'taxonomy' ) as $ancestor_id ) {
+			$purge_tags[] = Tag::TYPE_ARCHIVE_TERM . $ancestor_id;
+		}
+
+		return $purge_tags;
 	}
 
 	/**
