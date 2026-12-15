@@ -932,6 +932,10 @@ class Media extends Root {
 		$cfg_js_delay      = defined( 'LITESPEED_GUEST_OPTM' ) || 2 === $this->conf( Base::O_OPTM_JS_DEFER );
 		$cfg_trim_noscript = defined( 'LITESPEED_GUEST_OPTM' ) || $this->conf( Base::O_OPTM_NOSCRIPT_RM );
 		$cfg_vpi           = defined( 'LITESPEED_GUEST_OPTM' ) || $this->conf( Base::O_MEDIA_VPI );
+		// Native lazy load (`loading="lazy"`), no library, on with FPO for now (`litespeed_media_native_lazy`): FPO pages load images natively, so HTML they fetch later needs no library.
+		// A placeholder (responsive, LQIP or a custom one) must show until its image nears the viewport, which native loading cannot do: a small script swaps it then (lazy_swap_js()).
+		$cfg_native = apply_filters( 'litespeed_media_native_lazy', (bool) $this->conf( Base::O_FPO ) );
+		$cfg_ph     = $this->conf( Base::O_MEDIA_PLACEHOLDER_RESP ) || $this->conf( Base::O_MEDIA_LAZY_PLACEHOLDER );
 
 		// Preload VPI.
 		if ( $cfg_vpi ) {
@@ -956,8 +960,12 @@ class Media extends Root {
 				$size = $placeholder_list[ $k ];
 				$src  = $src_list[ $k ];
 
+				// With native lazy load and no VPI (VPI measures the first screen itself), an image marked `fetchpriority="high"` (WordPress' LCP pick, or the theme's) stays eager.
+				if ( $cfg_native && ! $cfg_vpi && preg_match( '/[' . Utility::HTML_WS . '"\']fetchpriority[' . Utility::HTML_WS . ']*=[' . Utility::HTML_WS . ']*["\']?high\b/i', $v ) ) {
+					continue;
+				}
 				$v    = Utility::remove_attr( $v, 'fetchpriority', 'high' );
-				$lazy = $__placeholder->replace( $v, $src, $size );
+				$lazy = $cfg_native && ! $cfg_ph ? self::native_lazy( $v ) : $__placeholder->replace( $v, $src, $size );
 				// An unchanged tag means src could not be renamed: keep the original markup untouched.
 				if ( $lazy !== $v ) {
 					$html_list[ $k ] = $lazy;
@@ -975,6 +983,10 @@ class Media extends Root {
 			$html_list_ori = $html_list;
 
 			foreach ( $html_list as $k => $v ) {
+				if ( $cfg_native ) {
+					$html_list[ $k ] = self::native_lazy( $v );
+					continue;
+				}
 				$snippet     = $cfg_trim_noscript || false !== stripos( $v, '</noscript' ) ? '' : '<noscript>' . $v . '</noscript>';
 				$source_attr = $cfg_js_delay ? 'data-litespeed-src' : 'data-src';
 				$v           = preg_replace_callback( '/\A(<iframe\b' . Utility::HTML_ATTR_PREFIX . ')[' . Utility::HTML_WS . ']+src[' . Utility::HTML_WS . ']*=/i', static function ( $matches ) use ( $source_attr ) {
@@ -999,7 +1011,11 @@ class Media extends Root {
 		}
 
 		// Include lazyload lib js and init lazyload.
-		if ( $cfg_lazy || $cfg_iframe_lazy ) {
+		if ( $cfg_native ) {
+			if ( $cfg_lazy && $cfg_ph ) {
+				$this->content = Utility::insert_before_last_tag( $this->content, '</body>', self::lazy_swap_js() );
+			}
+		} elseif ( $cfg_lazy || $cfg_iframe_lazy ) {
 			$lazy_lib = '<script data-no-optimize="1">window.lazyLoadOptions=Object.assign({},{threshold:' . (int) apply_filters( 'litespeed_lazyload_threshold', 300 ) . '},window.lazyLoadOptions||{});' . File::read( LSCWP_DIR . self::LIB_FILE_IMG_LAZYLOAD ) . '</script>';
 			if ( $cfg_js_delay ) {
 				// Load JS delay lib.
@@ -1011,6 +1027,34 @@ class Media extends Root {
 
 			$this->content = Utility::insert_before_last_tag( $this->content, '</body>', $lazy_lib );
 		}
+	}
+
+	/**
+	 * An `<img>` or `<iframe>` tag the browser lazy loads itself; one with its own `loading` keeps it.
+	 *
+	 * @since 7.9.6
+	 * @param string $tag Tag.
+	 * @return string
+	 */
+	private static function native_lazy( $tag ) {
+		if ( preg_match( '/\A<(?:img|iframe)\b[^>]*[' . Utility::HTML_WS . '"\']loading[' . Utility::HTML_WS . ']*=/i', $tag ) ) {
+			return $tag;
+		}
+		return (string) preg_replace( '/\A<(img|iframe)\b/i', '<$1 loading="lazy"', $tag, 1 );
+	}
+
+	/**
+	 * With native lazy load, the script for placeholder images: each shows its placeholder until it comes within the lazy load threshold of the viewport, then gets its real image. Also for images added later (FPO pages).
+	 *
+	 * @since 7.9.6
+	 * @return string
+	 */
+	public static function lazy_swap_js() {
+		return '<script data-no-optimize="1">(function(m){function w(i){i.removeAttribute("data-lazyloaded");["sizes","srcset","src"].forEach(function(a){var v=i.getAttribute("data-"+a);v&&i.setAttribute(a,v)})}'
+			. 'var o="IntersectionObserver"in window&&new IntersectionObserver(function(e){e.forEach(function(x){x.isIntersecting&&(o.unobserve(x.target),w(x.target))})},{rootMargin:m+"px"});'
+			. 'function s(r){var l=r.querySelectorAll?[].slice.call(r.querySelectorAll("img[data-lazyloaded]")):[];r.matches&&r.matches("img[data-lazyloaded]")&&l.push(r);l.forEach(function(i){o?o.observe(i):w(i)})}'
+			. 's(document);new MutationObserver(function(x){x.forEach(function(y){[].forEach.call(y.addedNodes,s)})}).observe(document.documentElement,{childList:!0,subtree:!0})})('
+			. (int) apply_filters( 'litespeed_lazyload_threshold', 300 ) . ');</script>';
 	}
 
 	/**

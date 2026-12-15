@@ -1343,6 +1343,10 @@ class FPO extends Cloud_Queue_Svc {
 					}
 					return false;
 				}
+				// HTML added after load (AJAX from pages LiteSpeed served) may hold placeholder images: the build has no script to swap them.
+				if ( $this->conf( self::O_MEDIA_LAZY ) && ( $this->conf( self::O_MEDIA_PLACEHOLDER_RESP ) || $this->conf( self::O_MEDIA_LAZY_PLACEHOLDER ) ) && apply_filters( 'litespeed_media_native_lazy', true ) ) {
+					$fresh = Utility::insert_before_last_tag( $fresh, '</body>', Media::lazy_swap_js() );
+				}
 				self::debug( 'serve() hit' . self::_more( ': ' . $filepath_prefix . $filename . '.html' ) );
 				Core::comment( 'FPO served ✅' );
 				return $fresh;
