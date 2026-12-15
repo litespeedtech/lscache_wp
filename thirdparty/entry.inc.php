@@ -32,6 +32,7 @@ $third_cls = array(
 	'WooCommerce',
 	'WC_PDF_Product_Vouchers',
 	'Woo_Paypal',
+	'Woodmart',
 	'Wp_Polls',
 	'WP_PostRatings',
 	'Wpdiscuz',
