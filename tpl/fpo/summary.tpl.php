@@ -111,7 +111,7 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 					'patch'       => __( 'the text changed and the plugin updated the build', 'litespeed-cache' ),
 				];
 				$fpo_stage_labels  = [
-					'sync'    => __( 'Queued: QUIC.cloud decides between a small change and a full build', 'litespeed-cache' ),
+					'sync'    => __( 'Queued in QUIC.cloud: sync or full build', 'litespeed-cache' ),
 					'rebuild' => __( 'Design changed: full build queued', 'litespeed-cache' ),
 				];
 				?>

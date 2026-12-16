@@ -233,6 +233,7 @@ class Core extends Root {
 		$this->cls( 'Activation' )->auto_update();
 
 		FPO::hooks();
+		FPO_Blocks::hooks();
 
 		if ( is_admin() && ! wp_doing_ajax() ) {
 			$this->cls( 'Admin' );
