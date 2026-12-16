@@ -932,15 +932,46 @@ class FPO_Pages extends Root {
 	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Vary, raw or stored.
-	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `base`; null when there is none.
+	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `base`, `css`; null when there is none.
 	 */
 	public function load_fingerprint( $url_tag, $vary ) {
 		$filename = Data::cls()->load_url_file( $url_tag, $vary, 'fpo_src' );
 		$fp       = $filename ? self::_read_json( $this->_fpo_dir() . $filename . '.json' ) : null;
+		if ( isset( $fp['v'], $fp['base'] ) && FPO_Sync::VERSION !== (int) $fp['v'] && is_string( $fp['base'] ) && '' !== $fp['base'] ) {
+			$fp = $this->_upgrade_fingerprint( $url_tag, $vary, $fp );
+		}
 		if ( ! isset( $fp['v'], $fp['design'], $fp['lines'], $fp['items'] ) || FPO_Sync::VERSION !== (int) $fp['v'] || ! is_array( $fp['lines'] ) || ! is_array( $fp['items'] ) ) {
 			return null;
 		}
-		return $fp + [ 'patches' => 0, 'base' => '', 'nonces' => [] ];
+		return $fp + [ 'patches' => 0, 'base' => '', 'nonces' => [], 'css' => [] ];
+	}
+
+	/**
+	 * A fingerprint of another format taken again from the render it kept, the one the build matches: a change made since still shows on the next render.
+	 * Its builder stylesheets read as the build's copies, as when the build was stored.
+	 *
+	 * @since 7.9.6
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Vary, raw or stored.
+	 * @param array  $old     The stored fingerprint, with its `base`.
+	 * @return array|null The fingerprint in this format, saved; null when the render cannot be read.
+	 */
+	private function _upgrade_fingerprint( $url_tag, $vary, $old ) {
+		FPO_Sync::ignore_nonces( (array) ( $old['nonces'] ?? [] ) );
+		$fp = FPO_Sync::fingerprint( self::unpack_base( $old['base'] ) );
+		if ( ! $fp ) {
+			return null;
+		}
+		$copies = $this->load_sheet_copies( $url_tag, $vary, '' );
+		$same   = [];
+		foreach ( $fp['skel'] as $line ) {
+			if ( preg_match( FPO_Sync::RE_SHEET_LINE, $line, $m ) && isset( $copies['md5'][ $m[1] ] ) ) {
+				$same[ $m[1] ] = [ 'from' => $copies['md5'][ $m[1] ], 'to' => $m[2] ];
+			}
+		}
+		$fp = array_merge( FPO_Sync::with_sheets( $fp, $same ), [ 'base' => $old['base'], 'nonces' => (array) ( $old['nonces'] ?? [] ), 'css' => (array) ( $old['css'] ?? [] ) ] );
+		self::debug( 'sync: fingerprint of an older format taken again from its render [url] ' . $url_tag );
+		return $this->save_fingerprint( $url_tag, $vary, $fp, (int) ( $old['patches'] ?? 0 ) ) ? $fp + [ 'v' => FPO_Sync::VERSION, 'patches' => (int) ( $old['patches'] ?? 0 ) ] : null;
 	}
 
 	/**
@@ -967,6 +998,8 @@ class FPO_Pages extends Root {
 				'patches' => (int) $patches,
 				// The render itself (pack_base()), needed to sync on QUIC.cloud; without it the fingerprint only compares.
 				'base'    => empty( $fp['base'] ) ? '' : (string) $fp['base'],
+				// Builder stylesheets whose changes the build got in PHP (FPO::_css_patch()).
+				'css'     => array_values( (array) ( $fp['css'] ?? [] ) ),
 			]
 		);
 
