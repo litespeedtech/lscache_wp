@@ -146,6 +146,8 @@ class FPO extends Cloud_Queue_Svc {
 		foreach ( [ self::O_CDN, self::O_CDN_MAPPING, self::O_CDN_ORI, self::O_CDN_ORI_DIR, self::O_CDN_EXC, self::O_CDN_ATTR ] as $id ) {
 			add_action( 'update_option_' . Conf::name( $id ), [ __CLASS__, 'cdn_changed' ], 10, 2 );
 		}
+		add_action( 'update_option_permalink_structure', [ __CLASS__, 'permalinks_changed' ], 10, 2 );
+		add_action( 'post_updated', [ __CLASS__, 'url_changed' ], 10, 3 );
 
 		// What serve() needs of a request, only while FPO is on.
 		if ( Conf::cls()->conf( self::O_FPO ) && ! ( defined( 'LITESPEED_DISABLE_ALL' ) && LITESPEED_DISABLE_ALL ) ) {
@@ -377,6 +379,40 @@ class FPO extends Cloud_Queue_Svc {
 		// phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- a stored `1` and a saved `true` are the same setting.
 		if ( $old != $val && ( $is_switch || Conf::cls()->conf( self::O_CDN ) ) ) {
 			FPO_Pages::cls()->all_designs_changed( 'CDN settings changed' );
+		}
+	}
+
+	/**
+	 * Permalink structure saved: every page has a new URL, so no build is served again; they are deleted after their grace period.
+	 *
+	 * @since 7.9.6
+	 * @param mixed $old Old value.
+	 * @param mixed $val New value.
+	 * @return void
+	 */
+	public static function permalinks_changed( $old, $val ) {
+		if ( (string) $old !== (string) $val ) {
+			FPO_Pages::cls()->all_designs_changed( 'permalink structure changed' );
+		}
+	}
+
+	/**
+	 * A published post saved with a new URL (its slug or parent): its builds move to that URL (FPO_Pages::move_url()).
+	 *
+	 * @since 7.9.6
+	 * @param int      $post_id Post id.
+	 * @param \WP_Post $after   The post as saved.
+	 * @param \WP_Post $before  The post before.
+	 * @return void
+	 */
+	public static function url_changed( $post_id, $after, $before ) {
+		if ( 'publish' !== $before->post_status || 'publish' !== $after->post_status ) {
+			return;
+		}
+		$old = get_permalink( $before );
+		$new = get_permalink( $after );
+		if ( $old && $new && $old !== $new ) {
+			FPO_Pages::cls()->move_url( FPO_Pages::canonical_url( $old ), FPO_Pages::canonical_url( $new ) );
 		}
 	}
 

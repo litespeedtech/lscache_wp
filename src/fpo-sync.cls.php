@@ -34,7 +34,7 @@ class FPO_Sync {
 	/**
 	 * Fingerprint format. A stored fingerprint of another format is recorded again, never compared.
 	 */
-	const VERSION = 14;
+	const VERSION = 16;
 
 	/**
 	 * Nonces left out of every comparison (value => `#`, ignore_nonces()): they change with the nonce tick, never by an edit.
@@ -66,9 +66,9 @@ class FPO_Sync {
 	const BUILD_CSS_MAX    = 4194304;
 
 	/**
-	 * A price in JSON-LD (schema.org Offer / AggregateOffer): key, then its raw JSON value.
+	 * A price in JSON-LD (schema.org Offer / AggregateOffer), or a name, headline or description, which repeat the title and excerpt: key, then its raw JSON value.
 	 */
-	const RE_JSON_PRICE = '~"(price|lowPrice|highPrice)"\s*:\s*("(?:[^"\\\\]|\\\\.)*"|-?[0-9][0-9.eE+-]*)~';
+	const RE_JSON_PRICE = '~"(price|lowPrice|highPrice|name|headline|description)"\s*:\s*("(?:[^"\\\\]|\\\\.)*"|-?[0-9][0-9.eE+-]*)~';
 
 	/**
 	 * Why the last patch() could not place a change, for the debug log.
@@ -186,7 +186,7 @@ class FPO_Sync {
 				} elseif ( 'style' === $name ) {
 					$line .= ' ' . md5( self::mask( self::used_css( $tok['inner'], $classes ) ) );
 				} elseif ( 'script' === $name && 'application/ld+json' === strtolower( trim( $attrs['type'] ?? '' ) ) ) {
-					// Structured data repeats the price shown on the page: Google reads it from here.
+					// Structured data repeats the price and title shown on the page: Google reads them from here.
 					foreach ( self::json_prices( $tok['inner'], 0 ) as $price ) {
 						$items[] = [ self::TYPE_JSON, $price['raw'], $price['key'] ];
 					}

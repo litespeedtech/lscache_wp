@@ -520,6 +520,93 @@ class FPO_Pages extends Root {
 	}
 
 	/**
+	 * Give a page's FPO rows (builds, fingerprints, UCSS, CCSS) and stylesheet copies its new URL, after its slug changed.
+	 * The builds keep serving there, with the URL written anew in them (_rewrite_url()). Requests queued for the old URL, which now redirects, are dropped.
+	 * When the new URL has rows of its own (a 404 seen there), they expire and the old URL's rows join them.
+	 *
+	 * @since 7.9.6
+	 * @param string $old_tag Old page identity.
+	 * @param string $new_tag New page identity.
+	 * @return void
+	 */
+	public function move_url( $old_tag, $new_tag ) {
+		global $wpdb;
+
+		$old_id = $this->url_id( $old_tag );
+		if ( ! $old_id ) {
+			return;
+		}
+		$queue = FPO::cls()->load_queue( 'fpo' );
+		$left  = array_filter( $queue, function ( $row ) use ( $old_tag ) {
+			return ( $row['url_tag'] ?? null ) !== $old_tag;
+		} );
+		if ( count( $left ) !== count( $queue ) ) {
+			$this->save_queue( 'fpo', $left );
+		}
+		$tb     = Data::cls()->tb( 'url_file' );
+		$varies = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT vary FROM `$tb` WHERE url_id = %d AND type = %d", $old_id, self::TYPE_SRC ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$new_id = $this->url_id( $new_tag );
+		if ( $new_id ) {
+			// What the new URL held (a 404, a page once there) is no page's now: it expires, and the old URL's files join its row.
+			$this->_expire_rows( [ self::TYPE_HTML, self::TYPE_SRC, self::TYPE_UCSS, self::TYPE_CCSS ], 'url_id = %d', [ $new_id ] );
+			$wpdb->update( $tb, [ 'url_id' => $new_id ], [ 'url_id' => $old_id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+		} else {
+			$wpdb->update( Data::cls()->tb( 'url' ), [ 'url' => Data::url_key( $new_tag ) ], [ 'id' => $old_id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+		}
+		foreach ( $varies as $vary ) {
+			$copies = $this->_side_file( 'sheets', $old_tag, $vary );
+			if ( file_exists( $copies ) ) {
+				rename( $copies, $this->_side_file( 'sheets', $new_tag, $vary ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
+			}
+			$this->drop_sync( $old_tag, $vary );
+			self::_rm( $this->_side_file( 'queued', $old_tag, $vary ) );
+			$this->_rewrite_url( $old_tag, $new_tag, $vary );
+		}
+		self::debug( 'Moved FPO builds to the new URL [from] ' . $old_tag . ' [to] ' . $new_tag );
+	}
+
+	/**
+	 * One vary's build and fingerprint with the old URL written as the new one (plain, URL-encoded, JSON-escaped), so the first render at the new URL matches them.
+	 * Left as they are when the fingerprint does not match line by line: that render then goes to QUIC.cloud.
+	 *
+	 * @since 7.9.6
+	 * @param string $old_tag Old page identity.
+	 * @param string $new_tag New page identity, which the vary's rows now have.
+	 * @param string $vary    Stored vary.
+	 * @return void
+	 */
+	private function _rewrite_url( $old_tag, $new_tag, $vary ) {
+		$fp     = $this->load_fingerprint( $new_tag, $vary );
+		$file   = Data::cls()->load_url_file( $new_tag, $vary, 'fpo' );
+		$html   = $file ? File::read( $this->_fpo_dir() . $file . '.html' ) : '';
+		$assets = $file ? $this->load_assets( $file ) : null;
+		$swap   = [ $old_tag => $new_tag, rawurlencode( $old_tag ) => rawurlencode( $new_tag ), str_replace( '/', '\/', $old_tag ) => str_replace( '/', '\/', $new_tag ) ];
+		$base   = $fp ? strtr( self::unpack_base( $fp['base'] ), $swap ) : '';
+		$now    = '' === $base || ! $html || ! $assets ? null : FPO_Sync::fingerprint( $base );
+		if ( ! $now || count( $now['lines'] ) !== count( $fp['lines'] ) ) {
+			return;
+		}
+		// A stylesheet line keeps its stored hash: a file changed since must still show on the next render.
+		foreach ( $now['skel'] as $i => $line ) {
+			if ( $now['lines'][ $i ] !== $fp['lines'][ $i ] && preg_match( FPO_Sync::RE_SHEET_LINE, $line ) ) {
+				$now['skel'][ $i ]  = $fp['lines'][ $i ];
+				$now['lines'][ $i ] = $fp['lines'][ $i ];
+			}
+		}
+
+		$html = strtr( $html, $swap );
+		$md5  = md5( $html );
+		if ( ! File::save_atomic( $this->_fpo_dir() . $md5 . '.html', $html ) || ! $this->save_assets( $md5, $assets ) ) {
+			return;
+		}
+		$groups = self::vary_groups( $vary );
+		Data::cls()->save_url( $new_tag, $vary, 'fpo', $md5, rtrim( $this->_fpo_dir(), '/' ), $groups['mobile'], $groups['nextgen'] );
+		// The rest of the stored fingerprint (its nonces, and anything else it keeps) stays.
+		$fp = array_merge( $fp, [ 'design' => md5( implode( "\n", $now['skel'] ) ), 'lines' => $now['lines'], 'items' => $now['items'], 'base' => self::pack_base( $base ) ] );
+		$this->save_fingerprint( $new_tag, $vary, $fp, $fp['patches'] );
+	}
+
+	/**
 	 * Stop queued varies from sending their kept UCSS, CCSS and VPI (`reuse`).
 	 *
 	 * @since 7.9.5
