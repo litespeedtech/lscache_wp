@@ -606,7 +606,7 @@ class Utility extends Root {
 		while ( $offset < $length ) {
 			$gap_start = $offset;
 			// Consume one complete attribute; stop at malformed markup instead of scanning inside its quoted text.
-			if ( ! preg_match( '/\G([\x09\x0a\x0c\x0d ]*+)([_a-zA-Z][-_a-zA-Z0-9:.]*+)(?:[\x09\x0a\x0c\x0d ]*+=[\x09\x0a\x0c\x0d ]*+("[^"]*"|\'[^\']*\'|(?!["\'])[^\x09\x0a\x0c\x0d >]*+)|(?![\x09\x0a\x0c\x0d ]*=))/', $attr_str, $match, 0, $offset ) ) {
+			if ( ! preg_match( '/\G([\x09\x0a\x0c\x0d ]*+)([^\x09\x0a\x0c\x0d "\'<>\/=]++)(?:[\x09\x0a\x0c\x0d ]*+=[\x09\x0a\x0c\x0d ]*+("[^"]*"|\'[^\']*\'|(?!["\'])[^\x09\x0a\x0c\x0d >]*+)|(?![\x09\x0a\x0c\x0d ]*=))/', $attr_str, $match, 0, $offset ) ) {
 				break;
 			}
 			$offset    += strlen( $match[0] );

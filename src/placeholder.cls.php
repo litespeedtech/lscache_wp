@@ -270,44 +270,31 @@ class Placeholder extends Base {
 	}
 
 	/**
-	 * Replace image HTML with placeholder-based lazy version.
+	 * Show the placeholder as the image's background until the image has loaded.
 	 *
 	 * @since 3.0
+	 * @since 7.9.6 Background of the native lazy loaded image, instead of a temporary src.
 	 * @param string $html Original <img> HTML.
 	 * @param string $src  Image source URL.
 	 * @param string $size Requested size (e.g. "300x200").
 	 * @return string Modified HTML.
 	 */
 	public function replace( $html, $src, $size ) {
-		// Check if need to enable responsive placeholder or not.
-		$ph_candidate     = $this->_placeholder( $src, $size );
-		$this_placeholder = $ph_candidate ? $ph_candidate : $this->_conf_ph_default;
-
-		$additional_attr = '';
-		if ( $this->_conf_lqip && $this_placeholder !== $this->_conf_ph_default ) {
-			Debug2::debug2( '[LQIP] Use resp LQIP [size] ' . $size );
-			$additional_attr = ' data-placeholder-resp="' . esc_attr( Str::trim_quotes( $size ) ) . '"';
-		}
-
-		$snippet = ( defined( 'LITESPEED_GUEST_OPTM' ) || $this->conf( self::O_OPTM_NOSCRIPT_RM ) || false !== stripos( $html, '</noscript' ) ) ? '' : '<noscript>' . $html . '</noscript>';
-
-		$lazy = $html;
-		foreach ( [ 'src', 'srcset', 'sizes' ] as $attr ) {
-			$lazy = preg_replace( '/\A(<img\b' . Utility::HTML_ATTR_PREFIX . ')[' . Utility::HTML_WS . ']+' . $attr . '[' . Utility::HTML_WS . ']*=/i', '$1 data-' . $attr . '=', $lazy, 1, $renamed );
-			// Only a real src rename may receive the placeholder src; otherwise keep the tag untouched to avoid a duplicate src.
-			if ( null === $lazy || ( 'src' === $attr && 1 !== $renamed ) ) {
-				return $html;
-			}
-		}
-		// Concatenate instead of using a regex replacement string, and escape the placeholder for its attribute.
-		if ( ! preg_match( '/\A<img[' . Utility::HTML_WS . ']+/i', $lazy, $opening ) ) {
+		$ws    = Utility::HTML_WS;
+		$style = preg_match( '/\A<img\b' . Utility::HTML_ATTR_PREFIX . "[$ws]+style[$ws]*=[$ws]*(?|\"([^\"]*)\"|'([^']*)'|([^$ws>]+))/i", $html, $match ) ? $match[1] : '';
+		// Never override the image's own background or onload.
+		if ( false !== stripos( $style, 'background' ) || Utility::remove_attr( $html, 'onload' ) !== $html ) {
 			return $html;
 		}
-		$lazy = '<img data-lazyloaded="1"' . $additional_attr . ' src="' . esc_attr( Str::trim_quotes( $this_placeholder ) ) . '" ' . substr( $lazy, strlen( $opening[0] ) );
 
-		$snippet = $lazy . $snippet;
+		$placeholder = $this->_placeholder( $src, $size );
+		$placeholder = $placeholder ? $placeholder : $this->_conf_ph_default;
+		if ( ! $placeholder ) {
+			return $html;
+		}
 
-		return $snippet;
+		$background = htmlspecialchars( 'background:url("' . str_replace( [ '"', '\\' ], '', $placeholder ) . '") center/cover no-repeat;' );
+		return '<img style="' . $background . str_replace( '"', '&quot;', $style ) . '" onload="this.style.background=\'\'"' . substr( Utility::remove_attr( $html, 'style' ), 4 );
 	}
 
 	/**

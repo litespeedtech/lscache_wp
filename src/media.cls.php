@@ -19,7 +19,6 @@ class Media extends Root {
 
 	const LOG_TAG = '📺';
 
-	const LIB_FILE_IMG_LAZYLOAD     = 'assets/js/lazyload.min.js';
 	const DIMENSION_PROBE_MAX_BYTES = 262144;
 
 	const TYPE_BATCH_RESCALE_ORI = 'batch_rescale_ori';
@@ -953,15 +952,12 @@ class Media extends Root {
 			$__placeholder = Placeholder::cls();
 
 			foreach ( $html_list as $k => $v ) {
-				$size = $placeholder_list[ $k ];
-				$src  = $src_list[ $k ];
-
-				$v    = Utility::remove_attr( $v, 'fetchpriority', 'high' );
-				$lazy = $__placeholder->replace( $v, $src, $size );
-				// An unchanged tag means src could not be renamed: keep the original markup untouched.
-				if ( $lazy !== $v ) {
-					$html_list[ $k ] = $lazy;
+				$lazy = Utility::remove_attr( $v, 'fetchpriority', 'high' );
+				// Stays eager: its own `loading="eager"`, or the high priority image (WordPress' LCP pick) when VPI found none.
+				if ( Utility::remove_attr( $v, 'loading', 'eager' ) !== $v || ( $lazy !== $v && ! $this->_vpi_preload_list ) ) {
+					continue;
 				}
+				$html_list[ $k ] = $__placeholder->replace( self::_native_lazy( $lazy ), $src_list[ $k ], $placeholder_list[ $k ] );
 			}
 		}
 
@@ -975,17 +971,18 @@ class Media extends Root {
 			$html_list_ori = $html_list;
 
 			foreach ( $html_list as $k => $v ) {
-				$snippet     = $cfg_trim_noscript || false !== stripos( $v, '</noscript' ) ? '' : '<noscript>' . $v . '</noscript>';
-				$source_attr = $cfg_js_delay ? 'data-litespeed-src' : 'data-src';
-				$v           = preg_replace_callback( '/\A(<iframe\b' . Utility::HTML_ATTR_PREFIX . ')[' . Utility::HTML_WS . ']+src[' . Utility::HTML_WS . ']*=/i', static function ( $matches ) use ( $source_attr ) {
-					return $matches[1] . ' ' . $source_attr . '=';
-				}, $v, 1, $renamed );
+				if ( ! $cfg_js_delay ) {
+					$html_list[ $k ] = Utility::remove_attr( $v, 'loading', 'eager' ) !== $v ? $v : self::_native_lazy( $v );
+					continue;
+				}
+				$snippet = $cfg_trim_noscript || false !== stripos( $v, '</noscript' ) ? '' : '<noscript>' . $v . '</noscript>';
+				$v       = preg_replace( '/\A(<iframe\b' . Utility::HTML_ATTR_PREFIX . ')[' . Utility::HTML_WS . ']+src[' . Utility::HTML_WS . ']*=/i', '$1 data-litespeed-src=', $v, 1, $renamed );
 				// Only a real src rename may receive the about:blank src; otherwise keep the iframe untouched.
 				if ( null === $v || 1 !== $renamed ) {
 					$html_list[ $k ] = $html_list_ori[ $k ];
 					continue;
 				}
-				$v       = preg_replace( '/\A<iframe\b/i', '<iframe data-lazyloaded="1" src="about:blank"', $v, 1 );
+				$v       = preg_replace( '/\A<iframe\b/i', '<iframe src="about:blank"', $v, 1 );
 				$snippet = $v . $snippet;
 
 				$html_list[ $k ] = $snippet;
@@ -998,19 +995,22 @@ class Media extends Root {
 			}
 		}
 
-		// Include lazyload lib js and init lazyload.
-		if ( $cfg_lazy || $cfg_iframe_lazy ) {
-			$lazy_lib = '<script data-no-optimize="1">window.lazyLoadOptions=Object.assign({},{threshold:' . (int) apply_filters( 'litespeed_lazyload_threshold', 300 ) . '},window.lazyLoadOptions||{});' . File::read( LSCWP_DIR . self::LIB_FILE_IMG_LAZYLOAD ) . '</script>';
-			if ( $cfg_js_delay ) {
-				// Load JS delay lib.
-				if ( ! defined( 'LITESPEED_JS_DELAY_LIB_LOADED' ) ) {
-					define( 'LITESPEED_JS_DELAY_LIB_LOADED', true );
-					$lazy_lib .= '<script data-no-optimize="1">' . File::read( LSCWP_DIR . Optimize::LIB_FILE_JS_DELAY ) . '</script>';
-				}
-			}
-
-			$this->content = Utility::insert_before_last_tag( $this->content, '</body>', $lazy_lib );
+		// Load JS delay lib for the delayed iframes.
+		if ( $cfg_iframe_lazy && $cfg_js_delay && ! defined( 'LITESPEED_JS_DELAY_LIB_LOADED' ) ) {
+			define( 'LITESPEED_JS_DELAY_LIB_LOADED', true );
+			$this->content = Utility::insert_before_last_tag( $this->content, '</body>', '<script data-no-optimize="1">' . File::read( LSCWP_DIR . Optimize::LIB_FILE_JS_DELAY ) . '</script>' );
 		}
+	}
+
+	/**
+	 * Let the browser lazy load an `<img>` or `<iframe>`.
+	 *
+	 * @since 7.9.6
+	 * @param string $html Element HTML.
+	 * @return string
+	 */
+	private static function _native_lazy( $html ) {
+		return preg_replace( '/\A<(img|iframe)\b/i', '<$1 loading="lazy"', Utility::remove_attr( $html, 'loading' ) );
 	}
 
 	/**
