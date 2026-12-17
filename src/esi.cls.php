@@ -1134,7 +1134,8 @@ class ESI extends Root {
 			self::PARAM_ARGS => $this->esi_args,
 		);
 
-		echo $this->sub_esi_block('comment-form', 'comment form', $params);
+		// Keep wptexturize() from escaping the ampersands in the ESI URL on block themes.
+		echo $this->sub_esi_block('comment-form', 'comment form', $params, 'private,no-vary', false, true);
 		echo self::clean_wrapper_begin();
 		add_action('comment_form_after', array( $this, 'comment_form_sub_clean' ));
 	}
