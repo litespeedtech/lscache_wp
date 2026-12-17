@@ -572,7 +572,7 @@ class FPO_Pages extends Root {
 	}
 
 	/**
-	 * Delete everything FPO made: builds (HTML, JS bundle, used CSS copy, asset manifest), fingerprints and the queue.
+	 * Delete everything FPO made: its folder (builds, asset manifests), fingerprints and the queue.
 	 *
 	 * @since 7.9.5
 	 * @return void
@@ -582,15 +582,8 @@ class FPO_Pages extends Root {
 		$network = is_multisite() && is_network_admin() && current_user_can( 'manage_network_options' );
 		$dir     = LITESPEED_STATIC_DIR . '/fpo/' . ( is_multisite() && ! $network ? get_current_blog_id() : '' );
 
-		$n = 0;
-		if ( is_dir( $dir ) ) {
-			foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
-				if ( preg_match( '/\.(html|js|css|json)$/', $file->getFilename() ) ) {
-					wp_delete_file( $file->getPathname() );
-					++$n;
-				}
-			}
-		}
+		// The whole folder, so the Purge All - FPO menu goes too.
+		File::rrmdir( $dir );
 
 		// From network admin every site's files are gone, so clean every site's rows.
 		foreach ( $network ? get_sites( [ 'fields' => 'ids', 'number' => 0 ] ) : [ 0 ] as $blog_id ) {
@@ -607,7 +600,7 @@ class FPO_Pages extends Root {
 				restore_current_blog();
 			}
 		}
-		self::debug( 'Purged all FPO builds and fingerprints [files] ' . $n );
+		self::debug( 'Purged all FPO builds and fingerprints' );
 	}
 
 	/**
