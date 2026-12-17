@@ -192,6 +192,8 @@ class Control extends Root {
 			$first = substr( $code, 0, 1 );
 			if ( '4' === $first || '5' === $first ) {
 				self::set_nocache( '[Ctrl] 4xx/5xx default to no cache [status_header] ' . $code );
+			} elseif ( in_array( (int) $code, [ 302, 303, 307 ], true ) ) {
+				self::set_nocache( '[Ctrl] temporary redirect default to no cache [status_header] ' . $code );
 			}
 		}
 
@@ -592,6 +594,14 @@ class Control extends Root {
 	 * @return string          Redirect location.
 	 */
 	public function check_redirect( $location, $status ) {
+		if ( $location ) {
+			$status = (int) $status;
+			if ( in_array( $status, [ 302, 303, 307 ], true ) && ! array_key_exists( $status, $this->_response_header_ttls ) ) {
+				self::set_nocache( 'temporary redirect ' . $status );
+				return $location;
+			}
+		}
+
 		$script_uri = '';
 		if ( !empty( $_SERVER['SCRIPT_URI'] ) ) {
 			$script_uri = wp_unslash( $_SERVER['SCRIPT_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- URL comparison must preserve encoding.
