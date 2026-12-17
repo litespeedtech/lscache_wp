@@ -45,6 +45,13 @@ class Vary extends Root {
 	private static $_can_change_vary = false;
 
 	/**
+	 * Null before checking blocks. True once the pending policy applies to any post.
+	 *
+	 * @var bool|null
+	 */
+	private $_commenter_pending;
+
+	/**
 	 * Update the default vary cookie name if site settings require it.
 	 *
 	 * @since 4.0
@@ -156,6 +163,13 @@ class Vary extends Root {
 
 		// Commenter checks.
 		add_filter( 'comments_array', [ $this, 'check_commenter' ] );
+		if ( ! Router::is_logged_in() || $this->cls( 'Router' )->esi_enabled() ) {
+			add_filter( 'render_block_context', [ $this, 'check_commenter_block' ], 10, 2 );
+			add_filter( 'render_block_core/post-comments-form', function ( $html ) {
+				remove_filter( 'wp_get_current_commenter', [ $this, 'hide_commenter' ], PHP_INT_MAX );
+				return $html;
+			} );
+		}
 
 		// Set vary cookie for commenter.
 		add_action( 'set_comment_cookies', [ $this, 'append_commenter' ] );
@@ -288,7 +302,7 @@ class Vary extends Root {
 			// No pending comments => ensure public cache state.
 			if ( ! $pending ) {
 				self::debug( 'No pending comment' );
-				$this->remove_commenter();
+				$this->remove_commenter( get_the_ID() );
 
 				// Remove commenter prefilled info for public cache.
 				foreach ( $_COOKIE as $cookie_name => $cookie_value ) {
@@ -301,7 +315,18 @@ class Vary extends Root {
 			}
 		}
 
-		// Pending comments present — set commenter vary.
+		$this->_cache_commenter();
+
+		return $comments;
+	}
+
+	/**
+	 * Apply the same pending comment policy to classic and block templates.
+	 *
+	 * @return void
+	 */
+	private function _cache_commenter() {
+		$this->_commenter_pending = true;
 		$this->add_commenter();
 
 		if ( $this->conf( Base::O_CACHE_COMMENTER ) ) {
@@ -309,8 +334,39 @@ class Vary extends Root {
 		} else {
 			Control::set_nocache_hard( 'existing commenter' );
 		}
+	}
 
-		return $comments;
+	/**
+	 * Comment blocks bypass comments_array and can belong to different posts.
+	 *
+	 * @param array $context      Block context.
+	 * @param array $parsed_block Parsed block.
+	 * @return array Unchanged context.
+	 */
+	public function check_commenter_block( $context, $parsed_block ) {
+		$is_form = 'core/post-comments-form' === $parsed_block['blockName'];
+
+		if ( ( $is_form || 'core/comment-template' === $parsed_block['blockName'] ) && ! $this->_commenter_pending && ! empty( $context['postId'] ) ) {
+			$this->_commenter_pending = false;
+			if ( ! apply_filters( 'litespeed_vary_check_commenter_pending', true ) || $this->_pending_comment( $context['postId'] ) ) {
+				$this->_cache_commenter();
+			} elseif ( $is_form ) {
+				// A later block may need the commenter's identity to show a pending comment.
+				add_filter( 'wp_get_current_commenter', [ $this, 'hide_commenter' ], PHP_INT_MAX );
+			}
+		}
+
+		return $context;
+	}
+
+	/**
+	 * Keep saved details out of public forms.
+	 *
+	 * @param array $commenter Saved details.
+	 * @return array The same keys with empty values.
+	 */
+	public function hide_commenter( $commenter ) {
+		return array_fill_keys( array_keys( $commenter ), '' );
 	}
 
 	/**
@@ -651,13 +707,18 @@ class Vary extends Root {
 	}
 
 	/**
-	 * Mark current user as commenter (called on comment submit).
+	 * Set the commenter cookie for guests or purge the logged-in user's private cache.
 	 *
 	 * @since 1.1.6
+	 * @param \WP_Comment|null $comment Submitted comment, when called by WordPress.
 	 * @return void
 	 */
-	public function append_commenter() {
-		$this->add_commenter( true );
+	public function append_commenter( $comment = null ) {
+		if ( Router::is_logged_in() ) {
+			// A private purge by post misses copies tagged with the public prefix.
+			Purge::add_private_all();
+		}
+		$this->add_commenter( true, $comment );
 	}
 
 	/**
@@ -665,19 +726,20 @@ class Vary extends Root {
 	 *
 	 * @since 1.1.3
 	 *
-	 * @param bool $from_redirect Whether request is from redirect page.
+	 * @param bool             $from_redirect Whether request is from redirect page.
+	 * @param \WP_Comment|null $comment       Submitted comment, if available.
 	 * @return void
 	 */
-	private function add_commenter( $from_redirect = false ) {
+	private function add_commenter( $from_redirect = false, $comment = null ) {
 		// If the cookie is lost somehow, set it.
-		if ( 'commenter' !== self::has_vary() ) {
+		if ( ! Router::is_logged_in() && 'commenter' !== self::has_vary() ) {
 			self::debug( 'Add commenter' );
 
 			// Save commenter status only for current domain path.
 			$this->_cookie(
 				'commenter',
 				time() + (int) apply_filters( 'comment_cookie_lifetime', 30000000 ),
-				self::_relative_path( $from_redirect )
+				self::_relative_path( $from_redirect, $comment )
 			);
 		}
 	}
@@ -686,13 +748,37 @@ class Vary extends Root {
 	 * Remove commenter vary if set.
 	 *
 	 * @since 1.1.3
+	 * @param int|false $post_id Post whose comments are shown, if any.
 	 * @return void
 	 */
-	private function remove_commenter() {
+	private function remove_commenter( $post_id = false ) {
 		if ( 'commenter' === self::has_vary() ) {
+			// The visitor's pending comment may be on another comment page.
+			if ( $post_id && get_option( 'page_comments' ) && $this->_pending_comment( $post_id ) ) {
+				return;
+			}
+
 			self::debug( 'Remove commenter' );
 			$this->_cookie( false, false, self::_relative_path() );
+
+			// Without SCRIPT_URL, clear the site path only when no other vary shares the name.
+			$sent = isset( $_SERVER['HTTP_COOKIE'] ) ? wp_unslash( (string) $_SERVER['HTTP_COOKIE'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			if ( empty( $_SERVER['SCRIPT_URL'] ) && 1 === preg_match_all( '/(?:^|;\s*)' . preg_quote( self::$_vary_name, '/' ) . '=/', $sent ) ) {
+				$this->_cookie();
+			}
 		}
+	}
+
+	/**
+	 * Check for a pending comment by this visitor.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return bool
+	 */
+	private function _pending_comment( $post_id ) {
+		$who = Router::is_logged_in() ? [ 'user_id' => get_current_user_id() ] : [ 'author_email' => wp_get_unapproved_comment_author_email() ];
+
+		return array_filter( $who ) && get_comments( $who + [ 'post_id' => $post_id, 'status' => 'hold', 'number' => 1, 'fields' => 'ids', 'orderby' => false ] );
 	}
 
 	/**
@@ -700,17 +786,21 @@ class Vary extends Root {
 	 *
 	 * @since 1.1.3
 	 *
-	 * @param bool $from_redirect When true, uses HTTP_REFERER; otherwise SCRIPT_URL.
+	 * @param bool             $from_redirect Use the referring page instead of the current request.
+	 * @param \WP_Comment|null $comment       Supplies the post URL when the browser omits the referer.
 	 * @return string|false Path or false.
 	 */
-	private static function _relative_path( $from_redirect = false ) {
-		$path = false;
-		$tag  = $from_redirect ? 'HTTP_REFERER' : 'SCRIPT_URL';
-		if ( ! empty( $_SERVER[ $tag ] ) ) {
-			$parsed = wp_parse_url( wp_unslash( (string) $_SERVER[ $tag ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-			$path   = ! empty( $parsed['path'] ) ? $parsed['path'] : false;
-			self::debug( 'Cookie Vary path: ' . ( $path ? $path : 'false' ) );
+	private static function _relative_path( $from_redirect = false, $comment = null ) {
+		$tag = $from_redirect ? 'HTTP_REFERER' : ( empty( $_SERVER['SCRIPT_URL'] ) ? 'REQUEST_URI' : 'SCRIPT_URL' );
+		$url = ! empty( $_SERVER[ $tag ] ) ? wp_unslash( (string) $_SERVER[ $tag ] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		if ( ! $url && $comment instanceof \WP_Comment ) {
+			$url = get_permalink( $comment->comment_post_ID );
 		}
+
+		$path = wp_parse_url( (string) $url, PHP_URL_PATH );
+		// setcookie() throws a ValueError on PHP 8 for these characters in a path.
+		$path = $path && ! preg_match( '/[,;\s]/', $path ) ? $path : false;
+		self::debug( 'Cookie Vary path: ' . ( $path ? $path : 'false' ) );
 		return $path;
 	}
 
@@ -723,6 +813,10 @@ class Vary extends Root {
 	 * @return string|void Header string or nothing when not needed.
 	 */
 	public function finalize() {
+		if ( false === $this->_commenter_pending ) {
+			$this->remove_commenter();
+		}
+
 		// Finalize default vary for non-guest.
 		if ( ! defined( 'LITESPEED_GUEST' ) || ! LITESPEED_GUEST ) {
 			$this->_update_default_vary();
