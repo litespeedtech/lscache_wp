@@ -43,6 +43,7 @@ $litespeed_php_files = array(
 	'src/data.cls.php',
 	'src/db-optm.cls.php',
 	'src/debug2.cls.php',
+	'src/delegated-purge.cls.php',
 	'src/doc.cls.php',
 	'src/error.cls.php',
 	'src/esi.cls.php',

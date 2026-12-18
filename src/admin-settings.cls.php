@@ -30,11 +30,17 @@ class Admin_Settings extends Base {
 	 *
 	 * @since 3.0
 	 *
-	 * @param array<string,mixed> $raw_data Raw data from request/CLI.
+	 * @param array<string,mixed> $raw_data   Raw data from request/CLI.
+	 * @param bool                $cache_form Whether the request came through the site Cache settings route.
 	 * @return void
 	 */
-	public function save( $raw_data ) {
+	public function save( $raw_data, $cache_form = false ) {
 		self::debug( 'saving' );
+
+		$delegation = $cache_form ? Delegated_Purge::prepare_save( $raw_data ) : null;
+		if ( false === $delegation ) {
+			return;
+		}
 
 		if ( empty( $raw_data[ self::ENROLL ] ) ) {
 			wp_die( esc_html__( 'No fields', 'litespeed-cache' ) );
@@ -325,6 +331,10 @@ class Admin_Settings extends Base {
 					);
 				}
 			}
+		}
+
+		if ( $delegation && ! Delegated_Purge::save( $delegation ) ) {
+			return;
 		}
 
 		// id validation will be inside.

@@ -156,3 +156,43 @@ $break_arr = array(
 	</tr>
 
 </tbody></table>
+
+<h3 class="litespeed-title-short"><?php esc_html_e( 'Delegated Toolbar Purge', 'litespeed-cache' ); ?></h3>
+<p>
+	<label for="litespeed-delegated-purge-enabled"><?php esc_html_e( 'Enable delegated toolbar purge', 'litespeed-cache' ); ?></label>
+	<select id="litespeed-delegated-purge-enabled" name="delegated_purge_enabled">
+		<option value="0" <?php selected( false, $delegated_purge['enabled'] ); ?>><?php esc_html_e( 'Off', 'litespeed-cache' ); ?></option>
+		<option value="1" <?php selected( true, $delegated_purge['enabled'] ); ?>><?php esc_html_e( 'On', 'litespeed-cache' ); ?></option>
+	</select>
+</p>
+<p><?php esc_html_e( 'Choose which roles can purge this site’s LSCache in the WordPress toolbar. Administrators keep their existing toolbar, and the product action requires WooCommerce.', 'litespeed-cache' ); ?></p>
+<table class="widefat striped">
+	<thead>
+		<tr>
+			<th scope="col"><?php esc_html_e( 'Purge Action', 'litespeed-cache' ); ?></th>
+			<?php foreach ( $delegated_roles as $role_name ) : ?>
+				<th scope="col"><?php echo esc_html( translate_user_role( $role_name ) ); ?></th>
+			<?php endforeach; ?>
+		</tr>
+	</thead>
+	<tbody>
+		<?php foreach ( Delegated_Purge::operations() as $operation => $label ) : ?>
+			<?php $field_name = 'delegated_purge_roles[' . $operation . '][]'; ?>
+			<tr>
+				<th scope="row">
+					<?php echo esc_html( $label ); ?>
+					<input type="hidden" name="<?php echo esc_attr( $field_name ); ?>" value="">
+				</th>
+				<?php foreach ( $delegated_roles as $role_id => $role_name ) : ?>
+					<td>
+						<input type="checkbox" name="<?php echo esc_attr( $field_name ); ?>" value="<?php echo esc_attr( $role_id ); ?>"
+							aria-label="<?php echo esc_attr( $label . ' — ' . translate_user_role( $role_name ) ); ?>" <?php checked( in_array( (string) $role_id, $delegated_purge['roles'][ $operation ], true ) ); ?>>
+					</td>
+				<?php endforeach; ?>
+			</tr>
+		<?php endforeach; ?>
+	</tbody>
+</table>
+<p><?php esc_html_e( 'Purge Current URL includes all query variations of the same path. With plain permalinks, several posts can share that path.', 'litespeed-cache' ); ?></p>
+<p><?php esc_html_e( 'Purge All Site Cache includes the site’s ESI fragments. Purge All Pages also includes some REST API /pages responses. Purge All Categories clears WordPress category archives.', 'litespeed-cache' ); ?></p>
+<p><?php esc_html_e( 'Enabling this feature prevents caching of toolbar fragments and of pages that display the toolbar directly to logged-in non-administrators.', 'litespeed-cache' ); ?></p>
