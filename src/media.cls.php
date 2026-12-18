@@ -796,8 +796,94 @@ class Media extends Root {
 	 * @return string
 	 */
 	public function qc_fetch_finalize( $content ) {
-		headers_sent() || header( 'X-LiteSpeed-FPO-Fetch: ' . ( $this->webp_support() ? $this->_sys_format : 'none' ) );
+		$marked = ! headers_sent();
+		$marked && header( 'X-LiteSpeed-FPO-Fetch: ' . ( $this->webp_support() ? $this->_sys_format : 'none' ) );
+		// Asked for by QUIC.cloud: read before the page's image URLs are replaced, added after every other buffer hook so it ends the response.
+		$siblings = $marked && $this->webp_support() && ! empty( $_SERVER['HTTP_X_QC_FPO_SIBLINGS'] ) && defined( 'LITESPEED_IS_HTML' ) ? $this->_fpo_siblings( $content ) : '';
+		$siblings && add_filter(
+			'litespeed_buffer_after',
+			function ( $buffer ) use ( $siblings ) {
+				return $buffer . $siblings;
+			},
+			PHP_INT_MAX
+		);
 		return $this->webp_support() ? $this->_replace_buffer_img_webp( $content ) : $content;
+	}
+
+	/**
+	 * The existing next-gen copies of uncropped `img_sizes` an image without `srcset` doesn't link, so QUIC.cloud doesn't convert them again.
+	 * Checked as replace_webp() serves them. A pair left out means unknown, not missing.
+	 *
+	 * @since 7.9.6
+	 * @param string $content Buffer, before its image URLs are replaced.
+	 * @return string A JSON script block, or ''.
+	 */
+	private function _fpo_siblings( $content ) {
+		$uploads = wp_upload_dir();
+		$base    = trailingslashit( $uploads['baseurl'] );
+		$root    = (string) wp_parse_url( $base, PHP_URL_PATH );
+		preg_match_all( '#<img[' . Utility::HTML_WS . ']+(' . Utility::HTML_ATTR_PATTERN . ')>#is', $content, $matches );
+
+		// Each image's attachment: its `wp-image-N` class, else a URL lookup. At most 50 images and 20 lookups.
+		$imgs    = [];
+		$lookups = 0;
+		foreach ( array_slice( $matches[1], 0, 50 ) as $attr_str ) {
+			$attrs = Utility::parse_attr( $attr_str );
+			$path  = empty( $attrs['src'] ) || isset( $attrs['srcset'] ) ? '' : (string) wp_parse_url( $attrs['src'], PHP_URL_PATH );
+			$id    = $path && isset( $attrs['class'] ) && preg_match( '/\bwp-image-(\d+)\b/', $attrs['class'], $m ) ? (int) $m[1] : 0;
+			if ( ! $id && $path && 0 === strpos( $path, $root ) && 20 > $lookups++ ) {
+				$id = attachment_url_to_postid( $base . rawurldecode( substr( $path, strlen( $root ) ) ) );
+			}
+			if ( $id ) {
+				$imgs[ $path ] = $id;
+			}
+		}
+		update_meta_cache( 'post', array_unique( $imgs ) );
+
+		$names = [];
+		foreach ( $this->cls( 'FPO' )->_img_sizes() as $size ) {
+			if ( false === $size['c'] ) {
+				$names[ $size['n'] ] = true;
+			}
+		}
+
+		$pairs  = [];
+		$done   = [];
+		$checks = 0;
+		foreach ( $imgs as $path => $id ) {
+			$meta  = wp_get_attachment_metadata( $id );
+			$dir   = empty( $meta['file'] ) ? '' : ltrim( trailingslashit( dirname( '/' . $meta['file'] ) ), '/' );
+			$files = empty( $meta['sizes'] ) ? [] : array_merge( [ basename( $meta['file'] ) ], wp_list_pluck( $meta['sizes'], 'file' ) );
+			// The page's file must be this attachment's own: a `wp-image-N` class can come with copied content. Each attachment once.
+			if ( isset( $done[ $id ] ) || 0 !== strpos( rawurldecode( $path ), $root . $dir ) || ! in_array( substr( rawurldecode( $path ), strlen( $root . $dir ) ), $files, true ) ) {
+				continue;
+			}
+			$done[ $id ] = true;
+			foreach ( array_intersect_key( $meta['sizes'], $names ) as $size ) {
+				// URL-encoded: a file name may hold `%`, `#`, `?` or spaces.
+				$rel = empty( $size['file'] ) ? '' : str_replace( '%2F', '/', rawurlencode( $dir . $size['file'] ) );
+				$src = $root . $rel;
+				if ( ! $rel || $src === $path ) {
+					continue;
+				}
+				// At most 200 checks, misses included, so a page without copies costs little too.
+				if ( 200 <= $checks++ ) {
+					break 2;
+				}
+				$url = $this->replace_webp( $base . $rel );
+				if ( $url ) {
+					$pairs[ $src ] = [
+						'src' => $src,
+						'url' => (string) wp_parse_url( $url, PHP_URL_PATH ),
+					];
+				}
+			}
+		}
+
+		self::debug( 'FPO fetch: ' . count( $pairs ) . ' existing ' . $this->_sys_format . ' sizes reported [images] ' . count( $imgs ) . ' [lookups] ' . min( $lookups, 20 ) . ' [checks] ' . min( $checks, 200 ) );
+		// `<` escaped, so the JSON cannot close its element.
+		$json = $pairs ? wp_json_encode( [ 'schema' => 1, 'format' => $this->_sys_format, 'existing' => array_values( $pairs ) ], JSON_HEX_TAG | JSON_UNESCAPED_SLASHES ) : '';
+		return $json ? '<script type="application/json" id="litespeed-fpo-siblings">' . $json . '</script>' : '';
 	}
 
 	/**
