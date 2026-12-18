@@ -73,6 +73,7 @@ class Core extends Root {
 	 */
 	public function __construct() {
 		! defined( 'LSCWP_TS_0' ) && define( 'LSCWP_TS_0', microtime( true ) );
+		ESI::recover_texturized_query();
 		$this->cls( 'Conf' )->init();
 
 		if ( defined( 'LITESPEED_ON' ) ) {
