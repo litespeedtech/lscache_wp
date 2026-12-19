@@ -556,6 +556,7 @@ class WP_Object_Cache {
 		$readable      = null;
 		$force_backend = false;
 		if ( $force && $persistent ) {
+			$this->_object_cache->batch( [] );
 			$readable      = $this->_backend_readable( $group );
 			$force_backend = $readable;
 		}
@@ -645,8 +646,27 @@ class WP_Object_Cache {
 	public function get_multiple( $keys, $group = 'default', $force = false ) {
 		$values = [];
 
-		foreach ( $keys as $key ) {
-			$values[ $key ] = $this->get( $key, $group, $force );
+		// Forced reads must bypass pending batch results.
+		$ids      = [];
+		$prefetch = ! $force && is_array( $keys ) && count( $keys ) > 1
+			&& ! $this->_object_cache->is_non_persistent( $group ) && $this->_object_cache->can_read( $group );
+		foreach ( $prefetch ? $keys : [] as $key ) {
+			if ( is_int( $key ) || ( is_string( $key ) && '' !== trim( $key ) ) ) {
+				$id = $this->_key( $key, $group );
+				if ( ! array_key_exists( $id, $this->_cache ) && ! array_key_exists( $id, $this->_cache_404 ) ) {
+					$ids[ $id ] = true;
+				}
+			}
+		}
+		$this->_object_cache->batch( count( $ids ) > 1 ? $ids : [] );
+		unset( $ids );
+
+		try {
+			foreach ( $keys as $key ) {
+				$values[ $key ] = $this->get( $key, $group, $force );
+			}
+		} finally {
+			$this->_object_cache->batch( [] );
 		}
 
 		return $values;
@@ -820,6 +840,7 @@ class WP_Object_Cache {
 	 * @return true Always returns true.
 	 */
 	public function flush_runtime() {
+		$this->_object_cache->batch( [] );
 		$this->_cache     = [];
 		$this->_cache_404 = [];
 		$this->_cache_exp = [];
