@@ -174,6 +174,13 @@ class Object_Cache extends Root {
 	private $_last_get_missed = false;
 
 	/**
+	 * Pending keys map to true until the first read, then to their payload or false for a miss.
+	 *
+	 * @var array
+	 */
+	private $_batch = [];
+
+	/**
 	 * True => Redis, false => Memcached.
 	 *
 	 * @var bool
@@ -770,6 +777,34 @@ class Object_Cache extends Root {
 			return false;
 		}
 
+		if ( true === ( $this->_batch[ $key ] ?? null ) ) {
+			$keys         = array_keys( $this->_batch );
+			$this->_batch = [];
+			if ( 'Redis' === $this->_oc_driver ) {
+				try {
+					$res = $this->_conn->mGet( $keys );
+				} catch ( \RedisException $ex ) {
+					$this->_redis_error( $ex );
+					return false;
+				}
+				// Redis may allow GET but deny MGET.
+				$this->_batch = is_array( $res ) ? array_combine( $keys, $res ) : [];
+			} else {
+				$res = $this->_conn->getMulti( $keys );
+				if ( false === $res ) {
+					return false;
+				}
+				// A partial getMulti() result can omit values that failed to decode.
+				$this->_batch = in_array( $this->_conn->getResultCode(), [ \Memcached::RES_SUCCESS, \Memcached::RES_NOTFOUND ], true ) ? $res + array_fill_keys( $keys, false ) : [];
+			}
+		}
+		if ( isset( $this->_batch[ $key ] ) ) {
+			$res = $this->_batch[ $key ];
+			unset( $this->_batch[ $key ] );
+			$this->_last_get_missed = false === $res;
+			return $res;
+		}
+
 		if ( 'Redis' === $this->_oc_driver ) {
 			try {
 				$res = $this->_conn->get( $key );
@@ -797,6 +832,16 @@ class Object_Cache extends Root {
 	 */
 	public function last_get_missed() {
 		return $this->_last_get_missed;
+	}
+
+	/**
+	 * Fetch these keys together on the first read. An empty array cancels the batch.
+	 *
+	 * @param array $keys Cache keys mapped to true.
+	 * @return void
+	 */
+	public function batch( $keys ) {
+		$this->_batch = $keys;
 	}
 
 	/**
@@ -848,6 +893,7 @@ class Object_Cache extends Root {
 	 * @return bool|string Backend acknowledgement or false.
 	 */
 	private function _store( $key, $data, $expire, $method ) {
+		unset( $this->_batch[ $key ] );
 		if ( ! $this->_cfg_enabled || ! $this->_connect() ) {
 			$this->_mark_stale();
 			return false;
@@ -910,6 +956,10 @@ class Object_Cache extends Root {
 		$this->_conn->setOption( \Memcached::OPT_POLL_TIMEOUT, (int) ( self::REDIS_TIMEOUT * 1000 ) );
 		$this->_conn->setOption( \Memcached::OPT_SEND_TIMEOUT, (int) ( self::REDIS_TIMEOUT * 1000000 ) );
 		$this->_conn->setOption( \Memcached::OPT_RECV_TIMEOUT, (int) ( self::REDIS_TIMEOUT * 1000000 ) );
+		// Avoid delayed ACKs on large reads. Changing this option can reconnect the client.
+		if ( ! $this->_conn->getOption( \Memcached::OPT_TCP_NODELAY ) ) {
+			$this->_conn->setOption( \Memcached::OPT_TCP_NODELAY, true );
+		}
 	}
 
 	/**
@@ -942,6 +992,7 @@ class Object_Cache extends Root {
 	 * @return bool
 	 */
 	public function delete( $key ) {
+		unset( $this->_batch[ $key ] );
 		if ( ! $this->_cfg_enabled || ! $this->_connect() ) {
 			$this->_mark_stale();
 			return false;
@@ -974,6 +1025,7 @@ class Object_Cache extends Root {
 	 * @return bool
 	 */
 	public function flush() {
+		$this->_batch = [];
 		if ( ! $this->_cfg_enabled || ! $this->_connect() ) {
 			$this->debug_oc( 'bypass flushing' );
 			$this->_mark_stale();
