@@ -434,6 +434,10 @@ class WP_Object_Cache {
 		$keep  = \LiteSpeed\Object_Cache::KEEP_TTL === $expire;
 		$track = $persistent && ! $this->_object_cache->reads_ttl();
 		$exp   = 0;
+		// A copy that kept its 404 is a refused refill, not the shared value.
+		if ( $backend && $keep && isset( $this->_cache_404[ $id ] ) ) {
+			return false;
+		}
 		if ( $track && ! $keep ) {
 			$exp = $expire > 0 ? time() + $expire : 0;
 		} elseif ( $track ) {
@@ -462,14 +466,16 @@ class WP_Object_Cache {
 				if ( ! $this->_object_cache->can_read( $group ) ) {
 					$this->_cache[ $id ] = $data;
 				} else {
-					// Bypass the earlier miss to retain any concurrent winner; only a confirmed miss permits local refill.
+					// Clear the previous miss so a read error cannot be mistaken for a new miss.
+					unset( $this->_cache_404[ $id ] );
 					$this->get( $key, $group, true, $found );
-					if ( ! $found && $this->_object_cache->last_get_missed() ) {
+					if ( ! $found && isset( $this->_cache_404[ $id ] ) ) {
 						$this->_cache[ $id ] = $data;
 					}
 				}
+			} elseif ( ! array_key_exists( $id, $this->_cache ) ) {
+				unset( $this->_cache_404[ $id ] );
 			}
-			unset( $this->_cache_404[ $id ] );
 			return false;
 		}
 
@@ -676,7 +682,7 @@ class WP_Object_Cache {
 		$id = $this->_key( $key, $group );
 
 		if ( array_key_exists( $id, $this->_cache ) ) {
-			unset( $this->_cache[ $id ], $this->_cache_exp[ $id ] );
+			unset( $this->_cache[ $id ], $this->_cache_exp[ $id ], $this->_cache_404[ $id ] );
 		}
 
 		if ( $this->_object_cache->is_non_persistent( $group ) ) {
