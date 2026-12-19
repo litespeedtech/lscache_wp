@@ -169,7 +169,7 @@ class WP_Object_Cache {
 		if ( ! defined( 'LSOC_PREFIX' ) ) {
 			global $table_prefix;
 			$identity = ( defined( 'WP_CACHE_KEY_SALT' ) ? WP_CACHE_KEY_SALT : '' ) . "\0" . ( defined( 'DB_NAME' ) ? DB_NAME : ABSPATH ) . "\0" . (string) $table_prefix;
-			define( 'LSOC_PREFIX', hash( 'sha256', $identity ) );
+			define( 'LSOC_PREFIX', $this->_key_hash( $identity, 11 ) );
 		}
 	}
 
@@ -287,7 +287,20 @@ class WP_Object_Cache {
 		$prefix = $this->_object_cache->is_global( $group ) ? '' : $this->blog_prefix;
 
 		// Hash length-prefixed fields to avoid ambiguous names and Memcached's 250-byte key limit.
-		return LSOC_PREFIX . ':' . hash( 'sha256', strlen( $prefix ) . ':' . $prefix . strlen( $group ) . ':' . $group . ':' . $key );
+		$fields = strlen( $prefix ) . ':' . $prefix . strlen( $group ) . ':' . $group . ':' . $key;
+		return LSOC_PREFIX . ':' . $this->_key_hash( $fields, 22 );
+	}
+
+	/**
+	 * Use URL-safe Base64 so a slash cannot turn a key into an mcrouter route.
+	 *
+	 * @param string $input  Installation identity or key fields.
+	 * @param int    $length Number of characters, six bits each.
+	 * @return string
+	 */
+	private function _key_hash( $input, $length ) {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+		return strtr( substr( base64_encode( hash( 'sha256', $input, true ) ), 0, $length ), '+/', '-_' );
 	}
 
 	/**
