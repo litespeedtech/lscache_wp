@@ -50,6 +50,13 @@ trait Cloud_Auth {
 
 		$ref = $this->_get_ref_url();
 
+		// A request which never left says nothing about the REST API
+		if ( true !== $this->_maybe_cloud( self::API_REST_ECHO ) ) {
+			Admin_Display::error( __( 'The request to QUIC.cloud was not sent. Please try again later.', 'litespeed-cache' ) );
+			wp_safe_redirect( $ref );
+			exit;
+		}
+
 		// WPAPI REST echo dryrun
 		$echobox = self::post( self::API_REST_ECHO, false, 60 );
 		if ( false === $echobox ) {
@@ -132,6 +139,12 @@ trait Cloud_Auth {
 				'`wp litespeed-option set server_ip __your_ip_value__`'
 			);
 			Admin_Display::error( $msg );
+			return;
+		}
+
+		// A request which never left says nothing about the REST API
+		if ( true !== $this->_maybe_cloud( self::API_REST_ECHO ) ) {
+			Admin_Display::error( __( 'The request to QUIC.cloud was not sent. Please try again later.', 'litespeed-cache' ) );
 			return;
 		}
 
@@ -338,6 +351,7 @@ trait Cloud_Auth {
 				'qc_activated' => '',
 				'partner'      => '',
 				'main_domain'  => '',
+				'err_domains'  => [],
 			],
 			true
 		);
