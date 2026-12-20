@@ -59,6 +59,13 @@ class GUI extends Base {
 	/** Dismiss type: PIN. */
 	const TYPE_DISMISS_PIN = 'pin';
 
+	/**
+	 * Dismiss type for the ESI nonce notice.
+	 *
+	 * @var string
+	 */
+	const TYPE_DISMISS_ESI_NONCE = 'esi_nonce';
+
 	/** WHM message option name. */
 	const WHM_MSG = 'lscwp_whm_install';
 
@@ -344,6 +351,10 @@ class GUI extends Base {
 
 			case self::TYPE_DISMISS_PIN:
             Admin_Display::dismiss_pin();
+				break;
+
+			case self::TYPE_DISMISS_ESI_NONCE:
+				Admin_Display::dismiss_esi_nonce();
 				break;
 
 			case self::TYPE_DISMISS_PROMO:
