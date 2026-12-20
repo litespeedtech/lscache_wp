@@ -26,6 +26,7 @@ class ESI extends Root {
 	private $_esi_preserve_list  = array();
 	private $_nonce_actions      = array( -1 => '' ); // val is cache control
 	private $_esi_invalid        = false; // True when this ESI request failed signature validation.
+	private $_esi_block_loaded   = false; // True once load_esi_block() ran for this ESI request.
 
 	const QS_ACTION = 'lsesi';
 	const QS_PARAMS = 'esi';
@@ -297,6 +298,19 @@ class ESI extends Root {
 		 * For any plugin need to check if page is ESI, use `LSCACHE_IS_ESI` check after `init` hook
 		 */
 		!defined('LSCACHE_IS_ESI') && define('LSCACHE_IS_ESI', $_GET[self::QS_ACTION]); // Reused this to ESI block ID
+
+		/**
+		 * Silent ESI blocks (e.g. nonces, which are injected directly into inline
+		 * JavaScript/JSON) must never emit the running-info HTML comment. Decide it
+		 * here, because a redirect or an early exit means load_esi_block() never runs.
+		 */
+		$params = $this->_parse_esi_param();
+		if ('nonce' === LSCACHE_IS_ESI || !empty($params['_ls_silence'])) {
+			!defined('LSCACHE_ESI_SILENCE') && define('LSCACHE_ESI_SILENCE', true);
+		}
+
+		// Don't cache the response if the block never got the chance to load
+		add_action('litespeed_control_finalize', array( $this, 'nocache_unloaded_block' ));
 
 		!empty($_SERVER['ESI_REFERER']) && defined('LSCWP_LOG') && self::debug('[ESI] ESI_REFERER: ' . $_SERVER['ESI_REFERER']);
 
@@ -691,21 +705,9 @@ class ESI extends Root {
 			return;
 		}
 
-		$params = $this->_parse_esi_param();
+		$this->_esi_block_loaded = true;
 
-		/**
-		 * Silent ESI blocks (e.g. nonces, which are injected directly into inline
-		 * JavaScript/JSON) must never emit the running-info HTML comment. Set the
-		 * silence flag before the _hash validation below so that a failed or stale
-		 * block degrades to an empty string instead of corrupting the inline JS it
-		 * is embedded in.
-		 *
-		 * The params are only read here to decide comment suppression; the block
-		 * itself is still not executed until the _hash validation passes.
-		 */
-		if (!empty($params['_ls_silence'])) {
-			!defined('LSCACHE_ESI_SILENCE') && define('LSCACHE_ESI_SILENCE', true);
-		}
+		$params = $this->_parse_esi_param();
 
 		/**
 		 * Validate if is a legal ESI req
@@ -758,6 +760,20 @@ class ESI extends Root {
 		}
 
 		do_action('litespeed_esi_load-' . LSCACHE_IS_ESI, $params);
+	}
+
+	/**
+	 * Mark an ESI response as non-cacheable when its block was never loaded, e.g. the request was redirected or exited before `template_include`.
+	 *
+	 * Hooked to the litespeed_control_finalize action.
+	 *
+	 * @access public
+	 * @return void
+	 */
+	public function nocache_unloaded_block() {
+		if ( ! $this->_esi_block_loaded ) {
+			Control::set_nocache_hard( 'ESI block not loaded' );
+		}
 	}
 
 	/**
