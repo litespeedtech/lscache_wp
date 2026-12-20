@@ -638,6 +638,11 @@ abstract class Root {
 		update_option( $name, $encoded );
 		$missing = new \stdClass();
 		$stored  = get_option( $name, $missing );
+		// WP skips the insert when the value is false and the row does not exist yet.
+		if ( $missing === $stored ) {
+			add_option( $name, $encoded );
+			$stored = get_option( $name, $missing );
+		}
 		return $stored === $encoded || ( is_scalar( $stored ) && is_scalar( $encoded ) && (string) $stored === (string) $encoded );
 	}
 
@@ -653,6 +658,11 @@ abstract class Root {
 		update_site_option( $name, $encoded );
 		$missing = new \stdClass();
 		$stored  = get_site_option( $name, $missing );
+		// WP skips the insert when the value is false and the row does not exist yet.
+		if ( $missing === $stored ) {
+			add_site_option( $name, $encoded );
+			$stored = get_site_option( $name, $missing );
+		}
 		return $stored === $encoded || ( is_scalar( $stored ) && is_scalar( $encoded ) && (string) $stored === (string) $encoded );
 	}
 
