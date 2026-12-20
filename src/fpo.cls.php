@@ -834,7 +834,8 @@ class FPO extends Cloud_Queue_Svc {
 		$keys  = isset( $v['normal'] ) && FPO_Pages::is_shared_tag( $v['url_tag'] ) && ! isset( $normal[ $own_k ] ) ? [] : [ $own_k => [ $v['url_tag'], $v['vary'] ] ];
 		$keys += $normal;
 
-		$has_rules = File::css_has_rules( $css );
+		// A block page's CSS counts as an error, so it never fills a key the normal service reads.
+		$has_rules = File::css_has_rules( $css ) && ! File::css_is_block_page( $css );
 		foreach ( $keys as $queue_k => $key ) {
 			list( $tag, $vary ) = $key;
 			$shared             = FPO_Pages::is_shared_tag( $tag );

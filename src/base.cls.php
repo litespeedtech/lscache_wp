@@ -1131,6 +1131,11 @@ class Base extends Root {
 		$css = File::remove_zero_space( $css );
 		self::debug2( 'con: ', $css );
 
+		// Never inline a block page's CSS: keep it as a generation error.
+		if ( File::css_is_block_page( $css ) ) {
+			$css = '/* [ERROR] Got a challenge or error page instead of the real page. */';
+		}
+
 		// An empty CCSS is the "no critical CSS for this page" marker, not an error.
 		if ( '' !== $css && ! File::css_has_rules( $css ) ) {
 			self::debug( '❌ empty ' . $type . ' [content] ' . $css );
