@@ -559,11 +559,10 @@ class Core extends Root {
 
 		$this->send_headers( true );
 
-		// Log ESI nonce buffer empty issue
+		// Log ESI buffer empty issue (path only to avoid leaking query tokens/hashes).
 		if ( defined( 'LSCACHE_IS_ESI' ) && 0 === strlen( $buffer ) && ! empty( $_SERVER['REQUEST_URI'] ) ) {
-			// Log ref for debug purpose
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			error_log( 'ESI buffer empty ' . wp_unslash( $_SERVER['REQUEST_URI'] ) );
+			$req_path = (string) wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ), PHP_URL_PATH ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			Debug2::debug( '[Core] ESI buffer empty ' . ( '' !== $req_path ? $req_path : '/' ) );
 		}
 
 		// Init comment info

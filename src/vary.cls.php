@@ -60,7 +60,7 @@ class Vary extends Root {
 				// Check for ESI no-vary control.
 				$something_wrong = true;
 
-				if ( ! empty( $_GET[ ESI::QS_ACTION ] ) && ! empty( $_GET['_control'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				if ( ! empty( $_GET[ ESI::QS_ACTION ] ) && ! empty( $_GET['_control'] ) && $this->cls( 'Router' )->esi_enabled() && $this->cls( 'ESI' )->is_valid_request() ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 					$control_raw = wp_unslash( (string) $_GET['_control'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 					$control     = array_map( 'sanitize_text_field', explode( ',', $control_raw ) );
 					if ( in_array( 'no-vary', $control, true ) ) {
@@ -451,7 +451,7 @@ class Vary extends Root {
 		}
 
 		// ESI must validate the request identity without changing the main page's cookies.
-		$is_esi = defined( 'LSCACHE_IS_ESI' ) && LSCACHE_IS_ESI;
+		$is_esi = ( defined( 'LSCACHE_IS_ESI' ) && LSCACHE_IS_ESI ) || ( $this->cls( 'Router' )->esi_enabled() && ! empty( $_GET[ ESI::QS_ACTION ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 
 		$vary         = $this->finalize_default_vary( $uid );
 		$current_vary = self::has_vary();

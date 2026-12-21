@@ -253,7 +253,14 @@ class ESI extends Root {
 		do_action('litespeed_esi_shortcode-' . $atts[0]);
 
 		// Show ESI link
-		return $this->sub_esi_block('esi', 'esi-shortcode', $atts, $cache, $silence);
+		$block = $this->sub_esi_block('esi', 'esi-shortcode', $atts, $cache, $silence);
+		if ( false === $block ) {
+			Control::set_nocache_hard( 'ESI shortcode unavailable' );
+			ob_start();
+			$this->load_esi_shortcode( $atts );
+			return ob_get_clean();
+		}
+		return $block;
 	}
 
 	/**
@@ -380,6 +387,11 @@ class ESI extends Root {
 	 * @access   private
 	 */
 	private function _register_not_esi_actions() {
+		if ( '' === (string) $this->conf( Base::HASH ) ) {
+			Control::set_nocache_hard( 'missing ESI hash' );
+			return;
+		}
+
 		do_action('litespeed_tpl_normal');
 
 		if (!Control::is_cacheable()) {
@@ -428,7 +440,7 @@ class ESI extends Root {
 	 * @since  3.4.2
 	 */
 	public function load_combo() {
-		Control::set_nocache('ESI combine request');
+		Control::set_nocache_hard('ESI combine request');
 
 		if (empty($_POST['esi_include']) || !is_array($_POST['esi_include'])) {
 			return;
@@ -550,7 +562,12 @@ class ESI extends Root {
 		}
 
 		// Append hash
-		$appended_params['_hash'] = $this->_gen_esi_md5($appended_params);
+		$hash = $this->_gen_esi_md5( $appended_params );
+		if ( ! is_string( $hash ) ) {
+			self::debug( '[ESI] ❌ Failed to sign ESI block [block_id] ' . $block_id );
+			return false;
+		}
+		$appended_params['_hash'] = $hash;
 
 		/**
 		 * Escape potential chars
@@ -634,7 +651,7 @@ class ESI extends Root {
 	 *
 	 * @since  2.9.6
 	 * @access private
-	 * @return string|false The signature, or false when a signed field is not a string.
+	 * @return string|false The signature, or false when Base::HASH is empty or a signed field is not a string.
 	 */
 	private function _gen_esi_md5( $params ) {
 		$keys = array( self::QS_ACTION, '_control', self::QS_PARAMS );
@@ -653,7 +670,13 @@ class ESI extends Root {
 		}
 		self::debug2('md5_string=' . $str);
 
-		$key = hash_hmac( 'sha256', 'lscwp:esi-request:v1', (string) $this->conf( Base::HASH ), true );
+		$secret = (string) $this->conf( Base::HASH );
+		if ( '' === $secret ) {
+			Control::set_nocache_hard( 'missing ESI hash' );
+			return false;
+		}
+
+		$key = hash_hmac( 'sha256', 'lscwp:esi-request:v1', $secret, true );
 		return hash_hmac( 'sha256', $str, $key );
 	}
 
@@ -753,13 +776,17 @@ class ESI extends Root {
 		 *
 		 * @since  2.2.3
 		 */
-		if (!empty($_GET['_control'])) {
-			$control = explode(',', $_GET['_control']);
-			if (in_array('private', $control)) {
+		if ( ! empty( $_GET['_control'] ) && is_string( $_GET['_control'] ) ) {
+			$control = array_map( 'trim', explode( ',', $_GET['_control'] ) );
+			if ( in_array( 'no-cache', $control, true ) ) {
+				Control::set_nocache_hard( 'ESI no-cache control' );
+			}
+
+			if ( in_array( 'private', $control, true ) ) {
 				Control::set_private();
 			}
 
-			if (in_array('no-vary', $control)) {
+			if ( in_array( 'no-vary', $control, true ) ) {
 				Control::set_no_vary();
 			}
 		}
@@ -856,7 +883,12 @@ class ESI extends Root {
 			self::PARAM_ARGS => $args,
 		);
 
-		echo $this->sub_esi_block('widget', 'widget ' . $name, $params, $esi_private . 'no-vary');
+		$block = $this->sub_esi_block('widget', 'widget ' . $name, $params, $esi_private . 'no-vary');
+		if ( false === $block ) {
+			Control::set_nocache_hard( 'ESI widget unavailable' );
+			return $instance;
+		}
+		echo $block;
 
 		return false;
 	}
@@ -1267,7 +1299,11 @@ class ESI extends Root {
 		if (self::$_combine_ids) {
 			self::debug('[ESI] 🍔 Enabled combo');
 			$esi_block = $this->sub_esi_block(self::COMBO, '__COMBINE_MAIN__', array(), 'no-cache', true);
-			$buffer    = $esi_block . $buffer;
+			if ( is_string( $esi_block ) ) {
+				$buffer = $esi_block . $buffer;
+			} elseif ( false === $esi_block ) {
+				Control::set_nocache_hard( 'ESI combine unavailable' );
+			}
 		}
 
 		// Bypass if no preserved list to be replaced

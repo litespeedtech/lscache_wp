@@ -166,10 +166,14 @@ if ( ! function_exists( 'litespeed_define_nonce_func' ) ) {
 			if ( ! defined( 'LITESPEED_DISABLE_ALL' ) || ! LITESPEED_DISABLE_ALL ) {
 				$control = \LiteSpeed\ESI::cls()->is_nonce_action( $action );
 				if ( null !== $control ) {
-					$params = array(
+					$params    = array(
 						'action' => $action,
 					);
-					return \LiteSpeed\ESI::cls()->sub_esi_block( 'nonce', 'wp_create_nonce ' . $action, $params, $control, true, true, true );
+					$esi_block = \LiteSpeed\ESI::cls()->sub_esi_block( 'nonce', 'wp_create_nonce ' . $action, $params, $control, true, true, true );
+					if ( is_string( $esi_block ) ) {
+						return $esi_block;
+					}
+					\LiteSpeed\Control::set_nocache_hard( 'ESI nonce unavailable' );
 				}
 			}
 
