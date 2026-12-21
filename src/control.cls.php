@@ -592,6 +592,12 @@ class Control extends Root {
 	 * @return string          Redirect location.
 	 */
 	public function check_redirect( $location, $status ) {
+		if ( defined( 'LSCACHE_IS_ESI' ) && $location ) {
+			self::set_nocache_hard( 'ESI redirect' );
+			! defined( 'LSCACHE_ESI_SILENCE' ) && define( 'LSCACHE_ESI_SILENCE', true );
+			return $location;
+		}
+
 		$script_uri = '';
 		if ( !empty( $_SERVER['SCRIPT_URI'] ) ) {
 			$script_uri = wp_unslash( $_SERVER['SCRIPT_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- URL comparison must preserve encoding.
@@ -723,6 +729,12 @@ class Control extends Root {
 		// if ( defined( 'LITESPEED_GUEST' ) && LITESPEED_GUEST ) {
 			// return;
 		// }
+
+		// An ESI subrequest that exited or failed before rendering its block must never be cached.
+		if ( defined( 'LSCACHE_IS_ESI' ) && ! $this->cls( 'ESI' )->is_loaded() ) {
+			self::set_nocache_hard( 'ESI block not loaded' );
+			return;
+		}
 
 		// REST authentication may finish after the early vary check; inspect the current user again before sending cache headers.
 		if ( $this->cls( 'REST' )->is_rest() && ( is_user_logged_in() || isset( $_SERVER['PHP_AUTH_USER'] ) || ! empty( $_SERVER['HTTP_AUTHORIZATION'] ) || ! empty( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) ) ) {

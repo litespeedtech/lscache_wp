@@ -26,6 +26,7 @@ class ESI extends Root {
 	private $_esi_preserve_list  = array();
 	private $_nonce_actions      = array( -1 => '' ); // val is cache control
 	private $_esi_invalid        = false; // True when this ESI request failed signature validation.
+	private $_esi_loaded         = false; // True once load_esi_block() has validated and dispatched the block.
 
 	const QS_ACTION = 'lsesi';
 	const QS_PARAMS = 'esi';
@@ -297,6 +298,11 @@ class ESI extends Root {
 		 * For any plugin need to check if page is ESI, use `LSCACHE_IS_ESI` check after `init` hook
 		 */
 		!defined('LSCACHE_IS_ESI') && define('LSCACHE_IS_ESI', $_GET[self::QS_ACTION]); // Reused this to ESI block ID
+
+		$params = $this->_parse_esi_param();
+		if ( ! empty( $params['_ls_silence'] ) ) {
+			! defined( 'LSCACHE_ESI_SILENCE' ) && define( 'LSCACHE_ESI_SILENCE', true );
+		}
 
 		!empty($_SERVER['ESI_REFERER']) && defined('LSCWP_LOG') && self::debug('[ESI] ESI_REFERER: ' . $_SERVER['ESI_REFERER']);
 
@@ -714,6 +720,7 @@ class ESI extends Root {
 		 */
 		$hash = $this->_gen_esi_md5($_GET);
 		if (empty($_GET['_hash']) || !is_string($_GET['_hash']) || !$hash || !hash_equals($hash, $_GET['_hash'])) {
+			Control::set_nocache_hard( 'invalid ESI signature' );
 			self::debug('[ESI] ❌ Failed to validate _hash');
 			return;
 		}
@@ -757,7 +764,18 @@ class ESI extends Root {
 			}
 		}
 
+		$this->_esi_loaded = true;
+
 		do_action('litespeed_esi_load-' . LSCACHE_IS_ESI, $params);
+	}
+
+	/**
+	 * Whether this ESI request validated and dispatched its block in load_esi_block().
+	 *
+	 * @return bool
+	 */
+	public function is_loaded() {
+		return $this->_esi_loaded;
 	}
 
 	/**

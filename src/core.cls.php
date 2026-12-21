@@ -567,7 +567,7 @@ class Core extends Root {
 		}
 
 		// Init comment info
-		$running_info_showing = defined( 'LITESPEED_IS_HTML' ) || defined( 'LSCACHE_IS_ESI' );
+		$running_info_showing = defined( 'LITESPEED_IS_HTML' ) || ( defined( 'LSCACHE_IS_ESI' ) && $this->cls( 'ESI' )->is_loaded() );
 		if ( defined( 'LSCACHE_ESI_SILENCE' ) ) {
 			$running_info_showing = false;
 			Debug2::debug( '[Core] ESI silence' );
