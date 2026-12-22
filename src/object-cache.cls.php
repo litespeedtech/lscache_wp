@@ -651,6 +651,8 @@ class Object_Cache extends Root {
 			}
 
 			if ( ! $this->_conn->getServerList() ) {
+				// Avoid delayed ACKs on large reads.
+				$this->_conn->setOption( \Memcached::OPT_TCP_NODELAY, true );
 				$this->_conn->addServer( $this->_cfg_host, (int) $this->_cfg_port );
 			}
 
@@ -751,8 +753,8 @@ class Object_Cache extends Root {
 	 * @since  1.8
 	 * @access public
 	 *
-	 * @param string $key   Cache key.
-	 * @param string $group Optional. Cache group name.
+	 * @param string|array $key   Cache key, or a list of keys to read at once.
+	 * @param string       $group Optional. Cache group name.
 	 * @return mixed|false
 	 */
 	public function get( $key, $group = '' ) {
@@ -772,15 +774,23 @@ class Object_Cache extends Root {
 
 		if ( 'Redis' === $this->_oc_driver ) {
 			try {
-				$res = $this->_conn->get( $key );
+				$res = is_array( $key ) ? $this->_conn->mGet( $key ) : $this->_conn->get( $key );
 			} catch ( \RedisException $ex ) {
 				$this->_redis_error( $ex );
 				return false;
 			}
+			if ( is_array( $res ) ) {
+				// mGet() returns a list. Key it as getMulti() does.
+				return array_combine( $key, $res );
+			}
 			// phpredis returns false only for an absent key once no exception was raised.
 			$this->_last_get_missed = false === $res;
 		} else {
-			$res = $this->_conn->get( $key );
+			$res = is_array( $key ) ? $this->_conn->getMulti( $key ) : $this->_conn->get( $key );
+			if ( false === $res && \Memcached::RES_TIMEOUT === $this->_conn->getResultCode() ) {
+				// Close the connection, or a late reply is read as the answer to the next key.
+				$this->_conn->quit();
+			}
 			// Memcached returns false for both a miss and a failure; only RES_NOTFOUND confirms absence.
 			$this->_last_get_missed = false === $res && \Memcached::RES_NOTFOUND === $this->_conn->getResultCode();
 		}

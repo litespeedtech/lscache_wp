@@ -645,6 +645,26 @@ class WP_Object_Cache {
 	public function get_multiple( $keys, $group = 'default', $force = false ) {
 		$values = [];
 
+		// Load the keys missing from the runtime cache with one backend read.
+		if ( ! $force && is_array( $keys ) && ! $this->_object_cache->is_non_persistent( empty( $group ) ? 'default' : $group ) ) {
+			$ids = [];
+			foreach ( array_filter( $keys, 'is_scalar' ) as $key ) {
+				$ids[ $this->_key( $key, $group ) ] = true;
+			}
+			$ids   = array_keys( array_diff_key( $ids, $this->_cache, $this->_cache_404 ) );
+			$batch = count( $ids ) > 1 ? (array) $this->_object_cache->get( $ids, $group ) : [];
+			foreach ( $ids as $id ) {
+				$v = maybe_unserialize( $batch[ $id ] ?? null );
+				unset( $batch[ $id ] );
+				if ( is_array( $v ) && array_key_exists( 'data', $v ) ) {
+					$this->_cache[ $id ]     = $v['data'];
+					$this->_cache_exp[ $id ] = $v['exp'] ?? 0;
+				} elseif ( false === $v ) {
+					$this->_cache_404[ $id ] = 1;
+				}
+			}
+		}
+
 		foreach ( $keys as $key ) {
 			$values[ $key ] = $this->get( $key, $group, $force );
 		}
