@@ -574,6 +574,9 @@ trait Cloud_Auth_Callback {
 		}
 		$this->save_summary();
 
+		// QC accepted this domain, so an old alias error is stale
+		$this->_remove_domain_from_err_list( site_url() );
+
 		$msg = sprintf( __( 'Congratulations, %s successfully set this domain up for the anonymous online services.', 'litespeed-cache' ), 'QUIC.cloud' );
 		if ( 'linked' === $qc_activated ) {
 			$msg = sprintf( __( 'Congratulations, %s successfully set this domain up for the online services.', 'litespeed-cache' ), 'QUIC.cloud' );

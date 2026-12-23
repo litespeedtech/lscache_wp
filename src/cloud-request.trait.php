@@ -115,8 +115,8 @@ trait Cloud_Request {
 			return $refused;
 		}
 
-		// If in valid err_domains, bypass request
-		if ( $this->_is_err_domain( $site_url ) ) {
+		// If in valid err_domains, bypass request. Activation requests still go out, so the server can check the domain again.
+		if ( ! in_array( $service_tag, [ self::API_REST_ECHO, self::SVC_D_ACTIVATE ], true ) && $this->_is_err_domain( $site_url ) ) {
 			self::debug( 'home url is in err_domains, bypass request: ' . $site_url );
 			return $refused;
 		}
