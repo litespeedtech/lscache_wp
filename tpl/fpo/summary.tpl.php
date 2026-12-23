@@ -55,6 +55,9 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 				<div class="litespeed-callout notice notice-error inline">
 					<h4><?php esc_html_e( 'FPO is disabled', 'litespeed-cache' ); ?></h4>
 					<p><?php /* translators: %s: link to the FPO Settings tab */ printf( esc_html__( 'Turn on FPO in the %s.', 'litespeed-cache' ), '<a href="' . esc_url( admin_url( 'admin.php?page=litespeed-fpo#settings' ) ) . '">' . esc_html__( 'FPO Settings tab', 'litespeed-cache' ) . '</a>' ); ?></p>
+					<?php if ( $this->has_cache_folder( 'fpo' ) ) : ?>
+						<p><a href="<?php echo esc_url( Utility::build_url( Router::ACTION_PURGE, Purge::TYPE_PURGE_ALL_FPO ) ); ?>" class="button litespeed-btn-warning" data-litespeed-cfm="<?php esc_attr_e( 'Delete all FPO builds and the queue?', 'litespeed-cache' ); ?>"><?php esc_html_e( 'Clear FPO data', 'litespeed-cache' ); ?></a></p>
+					<?php endif; ?>
 				</div>
 			<?php else : ?>
 				<p>
