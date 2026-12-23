@@ -181,7 +181,7 @@ class WP_Object_Cache {
 		if ( ! defined( 'LSOC_PREFIX' ) ) {
 			global $table_prefix;
 			$identity = ( defined( 'WP_CACHE_KEY_SALT' ) ? WP_CACHE_KEY_SALT : '' ) . "\0" . ( defined( 'DB_NAME' ) ? DB_NAME : ABSPATH ) . "\0" . (string) $table_prefix;
-			define( 'LSOC_PREFIX', hash( 'sha256', $identity ) );
+			define( 'LSOC_PREFIX', substr( hash( 'sha256', $identity ), 0, 16 ) );
 		}
 	}
 
@@ -299,7 +299,7 @@ class WP_Object_Cache {
 		$prefix = $this->_object_cache->is_global( $group ) ? '' : $this->blog_prefix;
 
 		// Hash length-prefixed fields to avoid ambiguous names and Memcached's 250-byte key limit.
-		return LSOC_PREFIX . ':' . hash( 'sha256', strlen( $prefix ) . ':' . $prefix . strlen( $group ) . ':' . $group . ':' . $key );
+		return LSOC_PREFIX . ':' . substr( hash( 'sha256', strlen( $prefix ) . ':' . $prefix . strlen( $group ) . ':' . $group . ':' . $key ), 0, 32 );
 	}
 
 	/**
