@@ -592,6 +592,12 @@ class Control extends Root {
 	 * @return string          Redirect location.
 	 */
 	public function check_redirect( $location, $status ) {
+		if ( $location && ( defined( 'LSCACHE_IS_ESI' ) || ( $this->cls( 'Router' )->esi_enabled() && ! empty( $_GET[ ESI::QS_ACTION ] ) ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- ESI request detection only.
+			self::set_nocache_hard( 'ESI redirect' );
+			! defined( 'LSCACHE_ESI_SILENCE' ) && define( 'LSCACHE_ESI_SILENCE', true );
+			return $location;
+		}
+
 		$script_uri = '';
 		if ( !empty( $_SERVER['SCRIPT_URI'] ) ) {
 			$script_uri = wp_unslash( $_SERVER['SCRIPT_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- URL comparison must preserve encoding.
@@ -724,6 +730,23 @@ class Control extends Root {
 			// return;
 		// }
 
+		// An ESI subrequest that exited, failed, or returned a 3xx redirect must never be cached.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- ESI request detection only.
+		$is_esi_req = defined( 'LSCACHE_IS_ESI' ) || ( $this->cls( 'Router' )->esi_enabled() && ! empty( $_GET[ ESI::QS_ACTION ] ) );
+		if ( $is_esi_req ) {
+			if ( ! $this->cls( 'ESI' )->is_loaded() ) {
+				self::set_nocache_hard( 'ESI block not loaded' );
+				! defined( 'LSCACHE_ESI_SILENCE' ) && define( 'LSCACHE_ESI_SILENCE', true );
+				return;
+			}
+			$http_code = http_response_code();
+			if ( is_int( $http_code ) && $http_code >= 300 && $http_code < 400 ) {
+				self::set_nocache_hard( 'ESI 3xx response' );
+				! defined( 'LSCACHE_ESI_SILENCE' ) && define( 'LSCACHE_ESI_SILENCE', true );
+				return;
+			}
+		}
+
 		// REST authentication may finish after the early vary check; inspect the current user again before sending cache headers.
 		if ( $this->cls( 'REST' )->is_rest() && ( is_user_logged_in() || isset( $_SERVER['PHP_AUTH_USER'] ) || ! empty( $_SERVER['HTTP_AUTHORIZATION'] ) || ! empty( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) ) ) {
 			self::set_nocache_hard( 'authenticated REST request' );
@@ -770,7 +793,7 @@ class Control extends Root {
 		// Check if URI is forced cache.
 		$excludes = $this->conf( Base::O_CACHE_FORCE_URI );
 		$hit      = REST::str_hit_uri( $req_uri, $excludes, true );
-		if ( $hit ) {
+		if ( $hit && ! defined( 'LSCACHE_IS_ESI' ) ) {
 			list( $result, $this_ttl ) = $hit;
 			self::force_cacheable();
 			self::debug( 'Forced cacheable due to setting: ' . $result );
