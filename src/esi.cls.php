@@ -40,6 +40,19 @@ class ESI extends Root {
 	const WIDGET_O_TTL       = 'widget_ttl';
 
 	/**
+	 * A block theme texturizes its whole template, include tags too: their `&` reach the server as `&#038;`. Read the query back as written,
+	 * first in Core::__construct(), before Vary reads `_control`. `%XX` stays: a `+` in the base64 must stay `%2B`.
+	 *
+	 * @since 7.9.6
+	 */
+	public static function recover_texturized_query() {
+		if ( isset( $_SERVER['QUERY_STRING'] ) && preg_match( '/\A' . self::QS_ACTION . '=.*&(?:#038|amp);/', $_SERVER['QUERY_STRING'] ) ) {
+			$_SERVER['QUERY_STRING'] = preg_replace( '/&(?:#038|amp);/', '&', $_SERVER['QUERY_STRING'] );
+			parse_str( $_SERVER['QUERY_STRING'], $_GET );
+		}
+	}
+
+	/**
 	 * Confructor of ESI
 	 *
 	 * @since  1.2.0
