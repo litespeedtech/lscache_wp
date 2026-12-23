@@ -160,7 +160,8 @@ if ( ! $this->conf( Base::O_IMG_OPTM_WEBP ) ) {
 								if ( ! is_array( $queue_val ) || empty( $queue_val['url'] ) ) {
 									continue;
 								}
-								echo esc_html( $queue_val['url'] );
+								// Green: already sent to QUIC.cloud, waiting for its result.
+								echo empty( $queue_val['try_later'] ) ? esc_html( $queue_val['url'] ) : '<span class="litespeed-success">' . esc_html( $queue_val['url'] ) . '</span>';
 								FPO::vary_group( ! empty( $queue_val['is_mobile'] ), ! empty( $queue_val['is_nextgen'] ) ? '<code>' . esc_html( $nextgen_title ) . '</code>' : '' );
 								$queue_wait = Cloud_Queue_Svc::try_later_label( $queue_val );
 								if ( $queue_wait ) {
