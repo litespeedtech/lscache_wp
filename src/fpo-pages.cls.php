@@ -297,6 +297,34 @@ class FPO_Pages extends Root {
 	}
 
 	/**
+	 * A page left its URL: its builds end their grace period now (Rebuild all must not queue the old URL), and its queued requests are dropped.
+	 *
+	 * @since 7.9.6
+	 * @param string|null $url_tag Page identity; null for every page.
+	 * @return void
+	 */
+	public function url_gone( $url_tag = null ) {
+		global $wpdb;
+
+		$tb    = Data::cls()->tb( 'url_file' );
+		$where = null === $url_tag ? '' : ' AND url_id = ' . $this->url_id( $url_tag );
+		$wpdb->query( "UPDATE `$tb` SET expired = " . time() . ' WHERE type IN (' . self::TYPE_HTML . ',' . self::TYPE_SRC . ')' . $where ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integers only.
+
+		$queue = FPO::cls()->load_queue( 'fpo' );
+		$n     = count( $queue );
+		foreach ( $queue as $k => $row ) {
+			if ( null === $url_tag || ( $row['url_tag'] ?? null ) === $url_tag ) {
+				$this->drop_sync( $row['url_tag'] ?? '', $row['vary'] ?? '' );
+				self::_rm( $this->_side_file( 'queued', $row['url_tag'] ?? '', $row['vary'] ?? '' ) );
+				unset( $queue[ $k ] );
+			}
+		}
+		if ( count( $queue ) !== $n && ! $this->save_queue( 'fpo', $queue ) ) {
+			self::debug( '❌ Queue not saved: requests for old URLs stay [url] ' . $url_tag );
+		}
+	}
+
+	/**
 	 * Start the grace period of live rows of some file types, as Data::save_url() does for a replaced file.
 	 *
 	 * @since 7.9.5

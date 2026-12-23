@@ -41,6 +41,13 @@ class FPO extends Cloud_Queue_Svc {
 	private static $_vary_cookies = [];
 
 	/**
+	 * Published posts being saved: post id => URL before the save (url_before()).
+	 *
+	 * @var array
+	 */
+	private static $_old_urls = [];
+
+	/**
 	 * The nonce actions this render turned into ESI blocks.
 	 *
 	 * @var array
@@ -146,6 +153,11 @@ class FPO extends Cloud_Queue_Svc {
 		foreach ( [ self::O_CDN, self::O_CDN_MAPPING, self::O_CDN_ORI, self::O_CDN_ORI_DIR, self::O_CDN_EXC, self::O_CDN_ATTR ] as $id ) {
 			add_action( 'update_option_' . Conf::name( $id ), [ __CLASS__, 'cdn_changed' ], 10, 2 );
 		}
+		add_action( 'update_option_permalink_structure', [ __CLASS__, 'permalinks_changed' ], 10, 2 );
+		// Trashing renames the slug before `pre_post_update`.
+		add_action( 'wp_trash_post', [ __CLASS__, 'url_before' ] );
+		add_action( 'pre_post_update', [ __CLASS__, 'url_before' ] );
+		add_action( 'wp_after_insert_post', [ __CLASS__, 'url_changed' ] );
 
 		// What serve() needs of a request, only while FPO is on.
 		if ( Conf::cls()->conf( self::O_FPO ) && ! ( defined( 'LITESPEED_DISABLE_ALL' ) && LITESPEED_DISABLE_ALL ) ) {
@@ -377,6 +389,49 @@ class FPO extends Cloud_Queue_Svc {
 		// phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- a stored `1` and a saved `true` are the same setting.
 		if ( $old != $val && ( $is_switch || Conf::cls()->conf( self::O_CDN ) ) ) {
 			FPO_Pages::cls()->all_designs_changed( 'CDN settings changed' );
+		}
+	}
+
+	/**
+	 * Permalink structure saved: every page has a new URL, so every build and queued request is an old URL's.
+	 *
+	 * @since 7.9.6
+	 * @param mixed $old Old value.
+	 * @param mixed $val New value.
+	 * @return void
+	 */
+	public static function permalinks_changed( $old, $val ) {
+		if ( (string) $old !== (string) $val ) {
+			FPO_Pages::cls()->all_designs_changed( 'permalink structure changed' );
+			FPO_Pages::cls()->url_gone();
+		}
+	}
+
+	/**
+	 * Before a published post is saved: keep its URL for url_changed().
+	 *
+	 * @since 7.9.6
+	 * @param int $post_id Post id.
+	 * @return void
+	 */
+	public static function url_before( $post_id ) {
+		if ( 'publish' === get_post_status( $post_id ) && ! isset( self::$_old_urls[ $post_id ] ) ) {
+			self::$_old_urls[ $post_id ] = get_permalink( $post_id );
+		}
+	}
+
+	/**
+	 * After a post is saved, its terms included: with another URL (slug, parent, category, status), the builds of its old URL go.
+	 *
+	 * @since 7.9.6
+	 * @param int $post_id Post id.
+	 * @return void
+	 */
+	public static function url_changed( $post_id ) {
+		$old = self::$_old_urls[ $post_id ] ?? false;
+		unset( self::$_old_urls[ $post_id ] );
+		if ( $old && get_permalink( $post_id ) !== $old ) {
+			FPO_Pages::cls()->url_gone( FPO_Pages::canonical_url( trailingslashit( $old ) ) );
 		}
 	}
 
