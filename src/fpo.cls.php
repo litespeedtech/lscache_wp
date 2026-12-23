@@ -2021,7 +2021,7 @@ class FPO extends Cloud_Queue_Svc {
 	 * @since 7.9.5
 	 * @return array List of `[ 'n' => name, 'w' => width, 'h' => height, 'c' => crop ]`.
 	 */
-	private function _img_sizes() {
+	public function _img_sizes() {
 		static $sizes = null;
 		if ( null !== $sizes ) {
 			return $sizes;
