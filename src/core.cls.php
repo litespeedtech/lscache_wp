@@ -245,6 +245,10 @@ class Core extends Root {
 
 		do_action( 'litespeed_initing' );
 
+		add_action( 'admin_post_' . Delegated_Purge::POST_ACTION, [ Delegated_Purge::class, 'purge' ] );
+		add_action( 'admin_init', [ Delegated_Purge::class, 'prepare_result' ] );
+		add_action( 'admin_bar_menu', [ Delegated_Purge::class, 'toolbar' ], 95 );
+
 		ob_start( [ $this, 'send_headers_force' ] );
 		add_action( 'shutdown', [ $this, 'send_headers' ], 0 );
 		// CLI: send_headers() runs once and may fire early on an output flush, so purges queued later in the command (e.g. by upgrader hooks) need their own last-moment kick.
@@ -762,6 +766,8 @@ class Core extends Root {
 		if ( $is_forced ) {
 			Debug2::debug( '--forced--' );
 		}
+
+		Delegated_Purge::finalize_toolbar_http();
 	}
 
 	/**
