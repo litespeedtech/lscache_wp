@@ -145,6 +145,16 @@ class Purge extends Base {
 		// Purge post only when status is/was publish.
 		add_action( 'transition_post_status', [ $this, 'purge_publish' ], 10, 3 );
 
+		// transition_post_status sees only the new author, date and post type.
+		add_action( 'post_updated', function ( $post_id, $after, $before ) {
+			if ( 'publish' === $before->post_status && ( $before->post_author !== $after->post_author || $before->post_date !== $after->post_date || $before->post_type !== $after->post_type ) ) {
+				self::add( $this->_get_purge_tags_by_post( $post_id, $before ) );
+			}
+		}, 10, 3 );
+
+		add_action( 'added_term_relationship', [ $this, 'purge_post_terms' ], 10, 3 );
+		add_action( 'deleted_term_relationships', [ $this, 'purge_post_terms' ], 10, 3 );
+
 		add_action( 'wp_update_comment_count', [ $this, 'purge_feeds' ] );
 
 		if ( $this->conf( self::O_OPTM_UCSS ) ) {
@@ -167,6 +177,32 @@ class Purge extends Base {
 		}
 
 		$this->_purge_post( (int) $post->ID );
+	}
+
+	/**
+	 * Purge term and ancestor archives when a published post gains or loses terms.
+	 *
+	 * @param int       $post_id  Post ID.
+	 * @param int|int[] $tt_ids   Term taxonomy IDs.
+	 * @param string    $taxonomy Taxonomy name.
+	 * @return void
+	 */
+	public function purge_post_terms( $post_id, $tt_ids, $taxonomy ) {
+		if ( is_taxonomy_viewable( $taxonomy ) && ( $this->conf( self::O_PURGE_POST_TERM ) || $this->conf( self::O_PURGE_POST_ALL ) ) ) {
+			$tags = [];
+			foreach ( get_terms( [ 'term_taxonomy_id' => $tt_ids, 'get' => 'all', 'suppress_filter' => true, 'update_term_meta_cache' => false ] ) as $term ) {
+				$tags[] = Tag::TYPE_ARCHIVE_TERM . $term->term_id;
+				foreach ( get_ancestors( $term->term_id, $taxonomy, 'taxonomy' ) as $ancestor_id ) {
+					$tags[] = Tag::TYPE_ARCHIVE_TERM . $ancestor_id;
+				}
+			}
+
+			// Deleting a term fires this for every post. Avoid loading them all.
+			if ( array_diff( $this->_prepend_bid( $tags ), $this->_blog_tags( $this->_pub_purge ) )
+				&& 'publish' === get_post_status( $post_id ) && is_object_in_taxonomy( get_post_type( $post_id ), $taxonomy ) ) {
+				self::add( $tags );
+			}
+		}
 	}
 
 	/**
@@ -1472,12 +1508,13 @@ class Purge extends Base {
 	 * Get purge tags related to a post.
 	 *
 	 * @since 1.0.0
-	 * @param int $post_id Post ID.
+	 * @param int           $post_id Post ID.
+	 * @param \WP_Post|null $before  Post before the update.
 	 * @return array<int,string>
 	 */
-	private function _get_purge_tags_by_post( $post_id ) {
+	private function _get_purge_tags_by_post( $post_id, $before = null ) {
 		// Built-in templates and styles can affect public pages without a public URL.
-		$the_post          = get_post( $post_id );
+		$the_post          = $before ?? get_post( $post_id );
 		$post_type         = $the_post ? $the_post->post_type : '';
 		$post_type_obj     = $post_type ? get_post_type_object( $post_type ) : null;
 		$skip_non_viewable = false;
@@ -1491,7 +1528,7 @@ class Purge extends Base {
 		}
 
 		// Integrations must still be able to invalidate their own dependencies.
-		do_action( 'litespeed_api_purge_post', $post_id );
+		$before || do_action( 'litespeed_api_purge_post', $post_id );
 
 		$purge_tags = [];
 
@@ -1538,9 +1575,12 @@ class Purge extends Base {
 			// self::debug('purge by post, check tax = ' . var_export($taxonomies, true));
 			foreach ( $taxonomies as $tax ) {
 				$terms = get_the_terms( $post_id, $tax );
-				if ( ! empty( $terms ) ) {
+				if ( is_array( $terms ) ) {
 					foreach ( $terms as $term ) {
 						$purge_tags[] = Tag::TYPE_ARCHIVE_TERM . $term->term_id;
+						foreach ( get_ancestors( $term->term_id, $tax, 'taxonomy' ) as $ancestor_id ) {
+							$purge_tags[] = Tag::TYPE_ARCHIVE_TERM . $ancestor_id;
+						}
 					}
 				}
 			}
@@ -1552,7 +1592,7 @@ class Purge extends Base {
 
 		// Author archives.
 		if ( $this->conf( self::O_PURGE_POST_AUTHOR ) ) {
-			$purge_tags[] = Tag::TYPE_AUTHOR . get_post_field( 'post_author', $post_id );
+			$purge_tags[] = Tag::TYPE_AUTHOR . get_post_field( 'post_author', $before ?? $post_id );
 		}
 
 		// Only purge archives here; the bare post type tag also matches every singular page.
