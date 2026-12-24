@@ -82,6 +82,7 @@ class WooCommerce extends Base {
 		add_action('litespeed_control_finalize', [ $this, 'set_control' ]);
 		add_action('litespeed_tag_finalize', [ $this, 'set_tag' ]);
 		add_filter( 'rest_pre_dispatch', [ $this, 'nocache_store_api' ], 1, 3 );
+		add_action( 'template_redirect', [ $this, 'nocache_guest_customer' ] );
 
 		// Purge affected product caches when WooCommerce stock changes, including cancellation restocks.
 		add_action('woocommerce_product_set_stock', [ $this, 'purge_product' ]);
@@ -180,6 +181,19 @@ class WooCommerce extends Base {
 			Control::set_nocache_hard( 'WooCommerce Store API' );
 		}
 		return $result;
+	}
+
+	/**
+	 * Keep a guest's WooCommerce customer details out of the public page cache.
+	 *
+	 * @since 7.9.6
+	 * @return void
+	 */
+	public function nocache_guest_customer() {
+		$session = function_exists( 'WC' ) ? ( WC()->session ?? null ) : null;
+		if ( ! defined( 'LSCACHE_IS_ESI' ) && ! is_user_logged_in() && is_callable( [ $session, 'get' ] ) && $session->get( 'customer' ) ) {
+			Control::set_nocache_hard( 'WooCommerce guest customer data' );
+		}
 	}
 
 	/**

@@ -264,12 +264,28 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 
 == Changelog ==
 
-= 7.9.6 - Coming soon 2026 =
-* **FPO** The debug log now shows whether a QUIC.cloud page fetch was signed.
-* **CLI** New `wp litespeed-purge opcache` resets OPcache in web PHP; `wp litespeed-purge all` no longer tries it from CLI. (ignacyhologa #1116)
-* **FPO** QUIC.cloud can build a page from one fetch: its signed `before_optm` fetch now gets next-gen image URLs.
+= 7.9.6 - Dec 28 2026 =
 * **Media** Lazy Load now uses native browser lazy loading instead of a JS library.
+* **Cache** Temporary redirects (302, 303, 307) are no longer cached unless a TTL is set for that status code. (PR#1129)
+* **Cache** Mobile pages are now cached only when `wp_is_mobile()` agrees with the mobile vary. (PR#1110)
+* **ESI** Fixed ESI blocks not loading on block themes that escape `&` in the include URL. (PR#1132)
+* **ESI** Fixed the admin bar Edit link pointing to the front page on URLs with a query string. (PR#1113)
+* **Object Cache** New opt-in igbinary serialization with the `LSOC_IGBINARY` constant. (GoldenSW PR#1136)
+* **Object Cache** Cache keys are now shorter; Redis ACL rules written for the old key prefix need updating. (GoldenSW PR#1137)
+* **Object Cache** Fixed repeated database queries when a cached entry cannot be read. (GoldenSW PR#1135)
+* **CLI** New `wp litespeed-purge opcache` resets OPcache in web PHP; `wp litespeed-purge all` no longer tries it from CLI. (ignacyhologa #1116)
+* **Cloud** Old domain errors no longer block QUIC.cloud activation. (Faisal Ahammad PR#1139)
+* **Conf** Fixed "Could not save the setting" when turning off a setting that has no database row. (Faisal Ahammad PR#1141)
+* **3rd** WooCommerce: a guest's saved checkout details are no longer stored in the public cache.
+* **3rd** WoodMart: the ESI step now runs before the layout builder. (PR#1126)
+* **FPO** QUIC.cloud can build a page from one fetch: its signed `before_optm` fetch now gets next-gen image URLs.
+* **FPO** QUIC.cloud now learns about existing next-gen copies of image sizes that the page does not link. (PR#1133)
 * **FPO** A page's builds now expire when its URL or the permalink structure changes.
+* **FPO** Purge All - FPO now removes the whole FPO folder, and a Clear button shows while FPO is off. (PR#1130)
+* **FPO** Requests to QUIC.cloud now carry the reason for the change. (PR#1117)
+* **FPO** The WP Cron warning now shows only when WP Cron is not running. (PR#1118)
+* **FPO** Queue rows already sent to QUIC.cloud now show in green. (PR#1134)
+* **FPO** The debug log now shows whether a QUIC.cloud page fetch was signed.
 
 = 7.9.5 - Dec 10 2026 =
 * 🌱**FPO** (Beta) Full Page Optimization to maximize the page score.
