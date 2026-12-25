@@ -141,7 +141,7 @@ class Object_Cache extends Root {
 	/**
 	 * Connection instance.
 	 *
-	 * @var \Redis|\Memcached|null
+	 * @var \Redis|\Relay\Relay|\Memcached|null
 	 */
 	private $_conn;
 
@@ -174,9 +174,9 @@ class Object_Cache extends Root {
 	private $_last_get_missed = false;
 
 	/**
-	 * True => Redis, false => Memcached.
+	 * Driver value: 0 = Memcached, 1 = Redis, 2 = Relay.
 	 *
-	 * @var bool
+	 * @var int|bool
 	 */
 	private $_cfg_method;
 
@@ -230,11 +230,11 @@ class Object_Cache extends Root {
 	private $_cfg_pswd;
 
 	/**
-	 * 'Redis' or 'Memcached'.
+	 * Active driver class name: 'Memcached', 'Redis', or 'Relay\\Relay'.
 	 *
 	 * @var string
 	 */
-	private $_oc_driver = 'Memcached'; // Redis or Memcached.
+	private $_oc_driver = 'Memcached'; // Memcached, Redis, or Relay\Relay.
 
 	/**
 	 * Global groups.
@@ -268,7 +268,7 @@ class Object_Cache extends Root {
 				$cfg[ Base::O_OBJECT_NON_PERSISTENT_GROUPS ] = explode( "\n", $cfg[ Base::O_OBJECT_NON_PERSISTENT_GROUPS ] );
 			}
 			$this->_cfg_debug             = $cfg[ Base::O_DEBUG ] ? $cfg[ Base::O_DEBUG ] : false;
-			$this->_cfg_method            = $cfg[ Base::O_OBJECT_KIND ] ? true : false;
+			$this->_cfg_method            = (int) $cfg[ Base::O_OBJECT_KIND ];
 			$this->_cfg_host              = $cfg[ Base::O_OBJECT_HOST ];
 			$this->_cfg_port              = $cfg[ Base::O_OBJECT_PORT ];
 			$this->_cfg_persistent        = $cfg[ Base::O_OBJECT_PERSISTENT ];
@@ -279,14 +279,12 @@ class Object_Cache extends Root {
 			$this->_global_groups         = $cfg[ Base::O_OBJECT_GLOBAL_GROUPS ];
 			$this->_non_persistent_groups = $cfg[ Base::O_OBJECT_NON_PERSISTENT_GROUPS ];
 
-			if ( $this->_cfg_method ) {
-				$this->_oc_driver = 'Redis';
-			}
+			$this->_oc_driver      = $this->_resolve_driver( $this->_cfg_method );
 			$this->_cfg_configured = $cfg[ Base::O_OBJECT ] && $this->_cfg_host;
-			$this->_cfg_enabled    = $this->_cfg_configured && class_exists( $this->_oc_driver );
+			$this->_cfg_enabled    = $this->_cfg_configured && $this->_driver_cls_exists();
 		} elseif ( defined( 'LITESPEED_CONF_LOADED' ) ) { // If OC is OFF, will hit here to init OC after conf initialized
 			$this->_cfg_debug             = $this->conf( Base::O_DEBUG ) ? $this->conf( Base::O_DEBUG ) : false;
-			$this->_cfg_method            = $this->conf( Base::O_OBJECT_KIND ) ? true : false;
+			$this->_cfg_method            = (int) $this->conf( Base::O_OBJECT_KIND );
 			$this->_cfg_host              = $this->conf( Base::O_OBJECT_HOST );
 			$this->_cfg_port              = $this->conf( Base::O_OBJECT_PORT );
 			$this->_cfg_persistent        = $this->conf( Base::O_OBJECT_PERSISTENT );
@@ -297,17 +295,15 @@ class Object_Cache extends Root {
 			$this->_global_groups         = $this->conf( Base::O_OBJECT_GLOBAL_GROUPS );
 			$this->_non_persistent_groups = $this->conf( Base::O_OBJECT_NON_PERSISTENT_GROUPS );
 
-			if ( $this->_cfg_method ) {
-				$this->_oc_driver = 'Redis';
-			}
+			$this->_oc_driver      = $this->_resolve_driver( $this->_cfg_method );
 			$this->_cfg_configured = $this->conf( Base::O_OBJECT ) && $this->_cfg_host;
-			$this->_cfg_enabled    = $this->_cfg_configured && class_exists( $this->_oc_driver );
+			$this->_cfg_enabled    = $this->_cfg_configured && $this->_driver_cls_exists();
 		} else {
 			// Loaded by the drop-in before the options exist: read the runtime configuration file.
 			$cfg = self::read_conf_file( WP_CONTENT_DIR );
 			if ( ! empty( $cfg[ self::O_OBJECT_HOST ] ) ) {
 				$this->_cfg_debug             = ! empty( $cfg[ Base::O_DEBUG ] ) ? $cfg[ Base::O_DEBUG ] : false;
-				$this->_cfg_method            = ! empty( $cfg[ self::O_OBJECT_KIND ] ) ? $cfg[ self::O_OBJECT_KIND ] : false;
+				$this->_cfg_method            = isset( $cfg[ self::O_OBJECT_KIND ] ) ? (int) $cfg[ self::O_OBJECT_KIND ] : 0;
 				$this->_cfg_host              = $cfg[ self::O_OBJECT_HOST ];
 				$this->_cfg_port              = $cfg[ self::O_OBJECT_PORT ];
 				$this->_cfg_persistent        = ! empty( $cfg[ self::O_OBJECT_PERSISTENT ] ) ? $cfg[ self::O_OBJECT_PERSISTENT ] : false;
@@ -318,11 +314,9 @@ class Object_Cache extends Root {
 				$this->_global_groups         = ! empty( $cfg[ self::O_OBJECT_GLOBAL_GROUPS ] ) ? $cfg[ self::O_OBJECT_GLOBAL_GROUPS ] : [];
 				$this->_non_persistent_groups = ! empty( $cfg[ self::O_OBJECT_NON_PERSISTENT_GROUPS ] ) ? $cfg[ self::O_OBJECT_NON_PERSISTENT_GROUPS ] : [];
 
-				if ( $this->_cfg_method ) {
-					$this->_oc_driver = 'Redis';
-				}
+				$this->_oc_driver      = $this->_resolve_driver( $this->_cfg_method );
 				$this->_cfg_configured = (bool) $this->_cfg_host;
-				$this->_cfg_enabled    = $this->_cfg_configured && class_exists( $this->_oc_driver );
+				$this->_cfg_enabled    = $this->_cfg_configured && $this->_driver_cls_exists();
 			} else {
 				$this->_cfg_enabled = false;
 			}
@@ -389,6 +383,39 @@ class Object_Cache extends Root {
 	private function _is_transients_group( $group ) {
 		return in_array( $group, [ 'transient', 'site-transient' ], true );
 	}
+
+	/**
+	 * Resolve a driver integer setting to the PHP class name.
+	 *
+	 * @since 7.9
+	 * @access private
+	 *
+	 * @param int $method Driver value (0 = Memcached, 1 = Redis, 2 = Relay).
+	 * @return string PHP class name.
+	 */
+	private function _resolve_driver( $method ) {
+		$method = (int) $method;
+		if ( 2 === $method ) {
+			return 'Relay\Relay';
+		}
+		if ( 1 === $method ) {
+			return 'Redis';
+		}
+		return 'Memcached';
+	}
+
+	/**
+	 * Check if the active driver class is available.
+	 *
+	 * @since 7.9
+	 * @access private
+	 *
+	 * @return bool
+	 */
+	private function _driver_cls_exists() {
+		return class_exists( $this->_oc_driver );
+	}
+
 
 	/**
 	 * Update WP object cache file config.
@@ -510,7 +537,7 @@ class Object_Cache extends Root {
 	 * @return bool
 	 */
 	public function reads_ttl() {
-		return 'Redis' === $this->_oc_driver;
+		return 'Redis' === $this->_oc_driver || 'Relay\Relay' === $this->_oc_driver;
 	}
 
 	/**
@@ -568,24 +595,28 @@ class Object_Cache extends Root {
 		$failed = false;
 
 		/**
-		 * Connect to Redis.
+		 * Connect to Redis or Relay.
 		 *
 		 * @since  1.8.1
 		 * @see https://github.com/phpredis/phpredis/#example-1
 		 */
-		if ( 'Redis' === $this->_oc_driver ) {
+		if ( 'Redis' === $this->_oc_driver || 'Relay\Relay' === $this->_oc_driver ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler
 			set_error_handler( 'litespeed_exception_handler' );
 			try {
-				$this->_conn = new \Redis();
-				// error_log( 'Object: _connect Redis' );
+				if ( 'Relay\Relay' === $this->_oc_driver ) {
+					$this->_conn = new \Relay\Relay();
+				} else {
+					$this->_conn = new \Redis();
+				}
 
 				$method = $this->_cfg_persistent ? 'pconnect' : 'connect';
-				// Port 0 means the driver default: -1 matches v7.9.1 omitting the argument, so a `/path.sock` host stays a UNIX socket.
-				$port = $this->_cfg_port ? (int) $this->_cfg_port : -1;
+				// Port 0 means the driver default: -1 matches v7.9.1 omitting the argument, so a `/path.sock` host stays a UNIX socket. Relay's default is 6379.
+				$default_port = 'Relay\Relay' === $this->_oc_driver ? 6379 : -1;
+				$port         = $this->_cfg_port ? (int) $this->_cfg_port : $default_port;
 				// Bound both opening and reads, including reused persistent sockets; a failed connect is caught by the PING check below.
 				$this->_conn->$method( $this->_cfg_host, $port, self::REDIS_TIMEOUT );
-				$this->_conn->setOption( \Redis::OPT_READ_TIMEOUT, self::REDIS_TIMEOUT );
+				$this->_conn->setOption( constant( $this->_oc_driver . '::OPT_READ_TIMEOUT' ), self::REDIS_TIMEOUT );
 
 				if ( $this->_cfg_pswd ) {
 					if ( $this->_cfg_user ) {
@@ -595,15 +626,18 @@ class Object_Cache extends Root {
 					}
 				}
 
-				if ( defined( 'Redis::OPT_REPLY_LITERAL' ) ) {
-					$this->debug_oc( 'Redis set OPT_REPLY_LITERAL' );
-					$this->_conn->setOption( \Redis::OPT_REPLY_LITERAL, true );
-				}
+				// phpredis-only: OPT_REPLY_LITERAL and zstd compression are not applicable to Relay.
+				if ( 'Redis' === $this->_oc_driver ) {
+					if ( defined( 'Redis::OPT_REPLY_LITERAL' ) ) {
+						$this->debug_oc( 'Redis set OPT_REPLY_LITERAL' );
+						$this->_conn->setOption( \Redis::OPT_REPLY_LITERAL, true );
+					}
 
-				// Enable phpredis-level zstd compression to cut Redis memory use. Payload-level only: do NOT set OPT_SERIALIZER, LSCWP already runs maybe_serialize upstream and a second serializer would corrupt reads.
-				if ( defined( 'Redis::OPT_COMPRESSION' ) && defined( 'Redis::COMPRESSION_ZSTD' ) ) {
-					$this->debug_oc( 'Redis set OPT_COMPRESSION to ZSTD' );
-					$this->_conn->setOption( \Redis::OPT_COMPRESSION, \Redis::COMPRESSION_ZSTD );
+					// Enable phpredis-level zstd compression to cut Redis memory use. Payload-level only: do NOT set OPT_SERIALIZER, LSCWP already runs maybe_serialize upstream and a second serializer would corrupt reads.
+					if ( defined( 'Redis::OPT_COMPRESSION' ) && defined( 'Redis::COMPRESSION_ZSTD' ) ) {
+						$this->debug_oc( 'Redis set OPT_COMPRESSION to ZSTD' );
+						$this->_conn->setOption( \Redis::OPT_COMPRESSION, \Redis::COMPRESSION_ZSTD );
+					}
 				}
 
 				// A persistent socket may have been left on another database, including when our ID is zero.
@@ -614,13 +648,15 @@ class Object_Cache extends Root {
 
 				$res = $this->_conn->rawCommand('PING');
 
-				if ( 'PONG' !== $res ) {
-					$this->debug_oc( 'Redis resp is wrong: ' . $res );
+				// Redis with OPT_REPLY_LITERAL returns 'PONG'. Without it (and Relay), the raw
+				// response may be '+PONG' (inline RESP string) or boolean true.
+				if ( 'PONG' !== $res && '+PONG' !== $res && true !== $res ) {
+					$this->debug_oc( $this->_oc_driver . ' resp is wrong: ' . wp_json_encode( $res ) );
 					$failed = true;
 				}
 			} catch ( \Throwable $e ) {
 				// A driver TypeError/ValueError is a backend failure too; fall back instead of a fatal.
-				$this->debug_oc( 'Redis connect error: ' . $e->getMessage() );
+				$this->debug_oc( $this->_oc_driver . ' connect error: ' . $e->getMessage() );
 				$failed = true;
 			} finally {
 				restore_error_handler();
@@ -770,10 +806,12 @@ class Object_Cache extends Root {
 			return false;
 		}
 
-		if ( 'Redis' === $this->_oc_driver ) {
+		// Relay and Redis share the same wire protocol API.
+		if ( 'Redis' === $this->_oc_driver || 'Relay\Relay' === $this->_oc_driver ) {
 			try {
 				$res = $this->_conn->get( $key );
-			} catch ( \RedisException $ex ) {
+			} catch ( \Exception $ex ) {
+				// Also covers \Relay\Exception, which does not extend \RedisException.
 				$this->_redis_error( $ex );
 				return false;
 			}
@@ -843,7 +881,7 @@ class Object_Cache extends Root {
 	 *
 	 * @param string     $key    Cache key.
 	 * @param mixed      $data   Serialized payload.
-	 * @param int|string $expire TTL seconds, or KEEP_TTL to keep what is left of the key's lifetime (Redis only; Memcached stores no expiry for it).
+	 * @param int|string $expire TTL seconds, or KEEP_TTL to keep what is left of the key's lifetime (Redis and Relay only; Memcached stores no expiry for it).
 	 * @param string     $method Internal set, add or replace operation.
 	 * @return bool|string Backend acknowledgement or false.
 	 */
@@ -866,7 +904,8 @@ class Object_Cache extends Root {
 		$keep = self::KEEP_TTL === $expire;
 		$ttl  = $keep ? 0 : (int) $expire;
 
-		if ( 'Redis' === $this->_oc_driver ) {
+		// Relay and Redis share the same wire protocol API.
+		if ( 'Redis' === $this->_oc_driver || 'Relay\Relay' === $this->_oc_driver ) {
 			try {
 				$options = ( $ttl > 0 ) ? [ 'ex' => $ttl ] : [];
 				if ( $keep ) {
@@ -883,7 +922,8 @@ class Object_Cache extends Root {
 					$options[] = 'add' === $method ? 'nx' : 'xx';
 				}
 				$res = $this->_conn->set( $key, $data, $options );
-			} catch ( \RedisException $ex ) {
+			} catch ( \Exception $ex ) {
+				// Also covers \Relay\Exception, which does not extend \RedisException.
 				$res = false;
 				$this->_redis_error( $ex );
 				$this->_mark_stale();
@@ -947,10 +987,12 @@ class Object_Cache extends Root {
 			return false;
 		}
 
-		if ( 'Redis' === $this->_oc_driver ) {
+		// Relay and Redis share the same wire protocol API.
+		if ( 'Redis' === $this->_oc_driver || 'Relay\Relay' === $this->_oc_driver ) {
 			try {
 				$res = $this->_conn->del( $key );
-			} catch ( \RedisException $ex ) {
+			} catch ( \Exception $ex ) {
+				// Also covers \Relay\Exception, which does not extend \RedisException.
 				$this->_redis_error( $ex );
 				$this->_mark_stale();
 				return false;
@@ -982,18 +1024,21 @@ class Object_Cache extends Root {
 
 		$this->debug_oc( 'flush!' );
 
-		if ( 'Redis' === $this->_oc_driver ) {
+		// Relay and Redis share the same wire protocol API.
+		if ( 'Redis' === $this->_oc_driver || 'Relay\Relay' === $this->_oc_driver ) {
 			// A synchronous flush may take longer than an ordinary read; restore the request timeout afterwards.
-			$read_timeout = $this->_conn->getOption( \Redis::OPT_READ_TIMEOUT );
+			$timeout_option = constant( $this->_oc_driver . '::OPT_READ_TIMEOUT' );
+			$read_timeout   = $this->_conn->getOption( $timeout_option );
 			try {
-				$this->_conn->setOption( \Redis::OPT_READ_TIMEOUT, max( self::REDIS_TIMEOUT, (float) ini_get( 'default_socket_timeout' ) ) );
+				$this->_conn->setOption( $timeout_option, max( self::REDIS_TIMEOUT, (float) ini_get( 'default_socket_timeout' ) ) );
 				$res = $this->_conn->flushDb();
-			} catch ( \RedisException $ex ) {
+			} catch ( \Exception $ex ) {
+				// Also covers \Relay\Exception, which does not extend \RedisException.
 				$this->_redis_error( $ex );
 				$this->_mark_stale();
 				return false;
 			} finally {
-				$this->_conn->setOption( \Redis::OPT_READ_TIMEOUT, $read_timeout );
+				$this->_conn->setOption( $timeout_option, $read_timeout );
 			}
 		} else {
 			$res = $this->_conn->flush();
@@ -1009,21 +1054,23 @@ class Object_Cache extends Root {
 	}
 
 	/**
-	 * Log a Redis exception and surface it as an admin notice.
+	 * Log a Redis/Relay exception and surface it as an admin notice.
 	 *
 	 * @since 7.9
 	 * @access private
 	 *
-	 * @param \RedisException $ex Exception raised by phpredis.
+	 * @param \Exception $ex Exception raised by the cache driver.
 	 * @return void
 	 */
 	private function _redis_error( $ex ) {
-		$this->debug_oc( sprintf( 'Redis op failed: %s (code: %d)', $ex->getMessage(), $ex->getCode() ) );
+		$driver_label = ( 'Relay\Relay' === $this->_oc_driver ) ? 'Relay' : 'Redis';
+		$this->debug_oc( sprintf( '%s op failed: %s (code: %d)', $driver_label, $ex->getMessage(), $ex->getCode() ) );
 
 		$this->_cfg_enabled = false;
 
 		if ( did_action( 'plugins_loaded' ) ) {
-			Admin_Display::error( 'LiteSpeed Object Cache: Redis is unavailable. Check Redis server status (memory, connectivity) and the plugin debug log for details.' );
+			/* translators: %s: driver label ('Redis' or 'Relay') */
+			Admin_Display::error( sprintf( 'LiteSpeed Object Cache: %s is unavailable. Check server status (memory, connectivity) and the plugin debug log for details.', esc_html( $driver_label ) ) );
 		}
 	}
 
@@ -1133,8 +1180,9 @@ class Object_Cache extends Root {
 		$this->debug_oc( 'Flush after writes skipped while the backend was unreachable' );
 		try {
 			// Reuse the Redis flush timeout; Memcached must keep the server list this request still needs.
-			$ok = 'Redis' === $this->_oc_driver ? $this->flush() : $this->_conn->flush();
-		} catch ( \RedisException $ex ) {
+			$ok = 'Memcached' === $this->_oc_driver ? $this->_conn->flush() : $this->flush();
+		} catch ( \Exception $ex ) {
+			// Also covers \Relay\Exception, which does not extend \RedisException.
 			$this->debug_oc( 'Stale flush failed: ' . $ex->getMessage() );
 			$ok = false;
 		}
