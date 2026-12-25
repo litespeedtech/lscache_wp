@@ -268,6 +268,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Media** Lazy Load now uses native browser lazy loading instead of a JS library.
 * **Cache** Temporary redirects (302, 303, 307) are no longer cached unless a TTL is set for that status code. (PR#1129)
 * **Cache** Mobile pages are now cached only when `wp_is_mobile()` agrees with the mobile vary. (PR#1110)
+* **Cache** Block themes: a returning commenter's details and pending comment are no longer stored in the public cache. (GoldenSW #1085)
 * **ESI** Fixed ESI blocks not loading on block themes that escape `&` in the include URL. (PR#1132)
 * **ESI** Fixed the admin bar Edit link pointing to the front page on URLs with a query string. (PR#1113)
 * **Object Cache** New opt-in igbinary serialization with the `LSOC_IGBINARY` constant. (GoldenSW PR#1136)

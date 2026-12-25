@@ -156,6 +156,7 @@ class Vary extends Root {
 
 		// Commenter checks.
 		add_filter( 'comments_array', [ $this, 'check_commenter' ] );
+		add_filter( 'render_block_context', [ $this, 'check_commenter_block' ], 10, 2 );
 
 		// Set vary cookie for commenter.
 		add_action( 'set_comment_cookies', [ $this, 'append_commenter' ] );
@@ -311,6 +312,22 @@ class Vary extends Root {
 		}
 
 		return $comments;
+	}
+
+	/**
+	 * Run the commenter check for comment blocks, which skip `comments_array`.
+	 *
+	 * @since 7.9.6
+	 * @param array $context Block context.
+	 * @param array $block   Parsed block.
+	 * @return array
+	 */
+	public function check_commenter_block( $context, $block ) {
+		if ( in_array( $block['blockName'], [ 'core/comment-template', 'core/post-comments-form' ], true ) && ! empty( $context['postId'] ) ) {
+			$who = is_user_logged_in() ? [ 'user_id' => get_current_user_id() ] : [ 'author_email' => wp_get_unapproved_comment_author_email() ];
+			$this->check_commenter( array_filter( $who ) ? get_comments( $who + [ 'post_id' => $context['postId'], 'status' => 'hold', 'number' => 1 ] ) : [] );
+		}
+		return $context;
 	}
 
 	/**
