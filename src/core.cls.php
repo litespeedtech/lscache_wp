@@ -582,6 +582,13 @@ class Core extends Root {
 			$running_info_showing = false;
 			Debug2::debug( '[Core] Silence Comment due to REST/AJAX' );
 		}
+		/**
+		 * Filters whether to add the "Page optimized by LiteSpeed Cache" footer comment.
+		 *
+		 * Optimizer::html_min() applies the same filter for the HTML Minify comment.
+		 *
+		 * @param bool $running_info_showing Whether to add the comment. False for REST, AJAX and silenced ESI requests.
+		 */
 		$running_info_showing = apply_filters( 'litespeed_comment', $running_info_showing );
 		if ( $running_info_showing && $this->footer_comment ) {
 			$buffer .= $this->footer_comment;
