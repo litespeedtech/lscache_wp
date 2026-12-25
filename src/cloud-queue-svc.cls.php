@@ -2,8 +2,8 @@
 /**
  * Shared base for QC queue-driven svcs.
  *
- * Hosts the cron loop, try_later throttling, allowance check, and Cloud::post
- * orchestration that UCSS / CCSS / VPI / Optimax all share. Each concrete
+ * Hosts the cron loop, per-row try_later waits, allowance check, and Cloud::post
+ * orchestration that UCSS / CCSS / VPI / FPO all share. Each concrete
  * svc supplies only the bits that actually differ: svc id, payload
  * builder, response data key, and save action.
  *
@@ -89,13 +89,51 @@ abstract class Cloud_Queue_Svc extends Base {
 	}
 
 	/**
-	 * Maximum queue length before refusing further enqueues. Concrete classes
-	 * call _max_queue_size() at enqueue sites; the base loop does not enforce.
+	 * Maximum queue length before refusing new ordinary entries.
 	 *
 	 * @return int
 	 */
 	protected function _max_queue_size() {
 		return 500;
+	}
+
+	/**
+	 * Add or refresh a page in the loaded queue. The caller saves the queue.
+	 *
+	 * Priority pages go first and may displace the tail when full. Existing
+	 * ordinary entries keep their position, even in a legacy oversized queue.
+	 *
+	 * @param string $queue_k     Queue key.
+	 * @param array  $item        Queue payload.
+	 * @param string $request_url Original page URL, before service URL filters.
+	 * @return bool Whether the item was accepted.
+	 */
+	protected function _enqueue( $queue_k, $item, $request_url ) {
+		// Match the front page by URL so this works in cron and admin too, where is_front_page() is unreliable.
+		$is_front_page = untrailingslashit( $request_url ) === untrailingslashit( home_url( '/' ) );
+		// Service filters: litespeed_ccss_priority, litespeed_ucss_priority, litespeed_vpi_priority and litespeed_fpo_priority.
+		$priority = (bool) apply_filters( 'litespeed_' . $this->_svc_id() . '_priority', $is_front_page, $request_url );
+		if ( ! isset( $this->_queue[ $queue_k ] ) && count( $this->_queue ) >= $this->_max_queue_size() ) {
+			if ( ! $priority ) {
+				self::debug( 'Queue is full - ' . $this->_max_queue_size() );
+				return false;
+			}
+			// Replace one pending item; do not bulk-trim legacy oversized queues.
+			array_pop( $this->_queue );
+		}
+
+		// A row waiting for its QUIC.cloud result keeps the request it sent (a CCSS key may be shared by several URLs of one post type).
+		if ( ! empty( $this->_queue[ $queue_k ]['try_later'] ) ) {
+			$item = $this->_queue[ $queue_k ];
+		}
+
+		if ( $priority ) {
+			unset( $this->_queue[ $queue_k ] );
+			$this->_queue = [ $queue_k => $item ] + $this->_queue;
+		} else {
+			$this->_queue[ $queue_k ] = $item;
+		}
+		return true;
 	}
 
 	/**
@@ -130,12 +168,52 @@ abstract class Cloud_Queue_Svc extends Base {
 	}
 
 	/**
-	 * Summary key for the server-driven try_later deadline.
+	 * Seconds until a queue row may be sent again to fetch its result: QUIC.cloud answered it with `try_later`.
+	 *
+	 * @param mixed $row Queue row.
+	 * @return int 0 when the row may be sent now.
+	 */
+	public static function try_later_left( $row ) {
+		return is_array( $row ) && ! empty( $row['try_later'] ) ? max( 0, (int) $row['try_later'] - time() ) : 0;
+	}
+
+	/**
+	 * A queue row's waiting state for the queue lists, or '' when it is not waiting.
+	 *
+	 * @param mixed $row Queue row.
+	 * @return string Plain text.
+	 */
+	public static function try_later_label( $row ) {
+		$left = self::try_later_left( $row );
+		if ( ! $left ) {
+			return '';
+		}
+		/* translators: %s: a time span, e.g. "30 secs" */
+		return sprintf( __( 'Waiting for result, check again in %s', 'litespeed-cache' ), human_time_diff( time(), time() + $left ) );
+	}
+
+	/**
+	 * After a manual run: say how many rows wait for their QUIC.cloud result, and when the first is checked again.
+	 *
+	 * @return void
+	 */
+	protected function _try_later_notice() {
+		$lefts = array_filter( array_map( [ __CLASS__, 'try_later_left' ], $this->load_queue( $this->_svc_id() ) ) );
+		if ( ! $lefts ) {
+			return;
+		}
+		$n = count( $lefts );
+		/* translators: 1: number of queued items, 2: a time span, e.g. "30 secs" */
+		Admin_Display::info( sprintf( _n( '%1$d item is waiting for its QUIC.cloud result; it will be checked again in about %2$s.', '%1$d items are waiting for their QUIC.cloud results; the first will be checked again in about %2$s.', $n, 'litespeed-cache' ), $n, human_time_diff( time(), time() + min( $lefts ) ) ) );
+	}
+
+	/**
+	 * Service name in admin notices.
 	 *
 	 * @return string
 	 */
-	protected function _next_run_after_key() {
-		return $this->_svc_id() . '_next_run_after';
+	protected function _svc_label() {
+		return strtoupper( $this->_svc_id() );
 	}
 
 	/**
@@ -161,25 +239,74 @@ abstract class Cloud_Queue_Svc extends Base {
 	}
 
 	/**
-	 * Static cron entry point invoked by WP cron and admin actions.
+	 * Whether a queue item is sent without local credit: QUIC.cloud decides if it is free.
 	 *
-	 * @param bool $keep_going Process the whole queue when true; otherwise stop
-	 *                         after the first item.
-	 * @return mixed
+	 * @param array $v Queue item.
+	 * @return bool
 	 */
-	public static function cron( $keep_going = false ) {
-		$_instance = static::cls();
-		return $_instance->_cron_handler( $keep_going );
+	protected function _free_item( $v ) {
+		return false;
 	}
 
 	/**
-	 * Cron loop. Walks the queue, honors throttling, and dispatches each item
-	 * to _send_req().
+	 * Static cron entry point invoked by WP cron and admin actions.
 	 *
-	 * @param bool $keep_going Process the whole queue when true.
+	 * Every run walks the whole queue, one run per service at a time; it pauses on 'out_of_quota' / 'svc_hot'.
+	 *
+	 * @param bool $manual Admin-started run: skips the 300s in-flight check at the start.
+	 * @return mixed
+	 */
+	public static function cron( $manual = false ) {
+		$_instance = static::cls();
+		return $_instance->_cron_handler( $manual );
+	}
+
+	/**
+	 * Runs the queue under the service's run lock: one run per service at a time, cron or manual.
+	 *
+	 * A second run would send the same rows again. A filesystem that cannot lock runs without one.
+	 *
+	 * @param bool $manual Admin-started run: skips the 300s in-flight check at the start.
 	 * @return void
 	 */
-	protected function _cron_handler( $keep_going ) {
+	protected function _cron_handler( $manual ) {
+		$path = LITESPEED_STATIC_DIR . $this->_build_filepath_prefix( $this->_svc_id() ) . '.litespeed_run.lock';
+		if ( ! file_exists( $path ) ) {
+			// Creates the service folder too, as save_queue() does.
+			File::save( $path, '', true );
+		}
+		$lock = file_exists( $path ) ? fopen( $path, 'c' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- flock() needs the handle.
+		if ( $lock && ! flock( $lock, LOCK_EX | LOCK_NB, $held ) ) {
+			fclose( $lock ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			$lock = false;
+			// Refused without being held: a filesystem that cannot lock. Run without one.
+			if ( $held ) {
+				self::debug( 'Queue run bypassed: another run is in progress' );
+				if ( ! wp_doing_cron() ) {
+					/* translators: %s: queue service name, e.g. CCSS */
+					Admin_Display::info( sprintf( __( 'The %s queue is already running.', 'litespeed-cache' ), $this->_svc_label() ) );
+				}
+				return;
+			}
+		}
+
+		try {
+			$this->_run_queue( $manual );
+		} finally {
+			if ( $lock ) {
+				flock( $lock, LOCK_UN );
+				fclose( $lock ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			}
+		}
+	}
+
+	/**
+	 * Queue loop, run under the lock. Walks the whole queue, honors throttling, and dispatches each due item to _send_req().
+	 *
+	 * @param bool $manual Admin-started run: skips the 300s in-flight check at the start.
+	 * @return void
+	 */
+	protected function _run_queue( $manual ) {
 		$type         = $this->_svc_id();
 		$this->_queue = $this->load_queue( $type );
 
@@ -187,21 +314,8 @@ abstract class Cloud_Queue_Svc extends Base {
 			return;
 		}
 
-		$next_run_key = $this->_next_run_after_key();
-		if ( ! empty( $this->_summary[ $next_run_key ] ) && time() < $this->_summary[ $next_run_key ] ) {
-			$wait_seconds = $this->_summary[ $next_run_key ] - time();
-			self::debug( 'Waiting for try_later timeout: ' . $wait_seconds . ' seconds remaining' );
-			return;
-		}
-
-		if ( ! empty( $this->_summary[ $next_run_key ] ) ) {
-			unset( $this->_summary[ $next_run_key ] );
-			self::save_summary();
-			self::debug( 'Cleared try_later flag, resuming ' . $type . ' processing' );
-		}
-
 		$curr_key = $this->_curr_request_key();
-		if ( ! $keep_going ) {
+		if ( ! $manual ) {
 			if ( ! empty( $this->_summary[ $curr_key ] )
 				&& time() - (int) $this->_summary[ $curr_key ] < 300
 				&& ! $this->conf( self::O_DEBUG ) ) {
@@ -219,19 +333,21 @@ abstract class Cloud_Queue_Svc extends Base {
 				continue;
 			}
 
-			self::debug( 'cron job [tag] ' . $k . ' [url] ' . ( isset( $v['url'] ) ? $v['url'] : '' ) . ( ! empty( $v['is_mobile'] ) ? ' 📱 ' : '' ) );
+			// QUIC.cloud asked to fetch this row's result later: the row waits, the next one goes.
+			if ( self::try_later_left( $v ) ) {
+				continue;
+			}
+
+			self::debug( 'cron job [request] ' . substr( hash( 'sha256', (string) $k ), 0, 12 ) . ( ! empty( $v['is_mobile'] ) ? ' 📱 ' : '' ) );
 
 			$res = $this->_send_req( $k, $v );
 
 			if ( ! $res ) {
 				// Reload to avoid clobbering concurrent writes, then drop the item.
+				// Settled decision: a failed result drops. See AGENTS.md "Settled decisions".
 				$this->_queue = $this->load_queue( $type );
 				unset( $this->_queue[ $k ] );
 				$this->save_queue( $type, $this->_queue );
-
-				if ( ! $keep_going ) {
-					return;
-				}
 				continue;
 			}
 
@@ -240,15 +356,20 @@ abstract class Cloud_Queue_Svc extends Base {
 			}
 
 			if ( is_array( $res ) && ! empty( $res['try_later'] ) ) {
-				$ttl                             = (int) $res['try_later'];
-				$next_run_time                   = time() + $ttl;
-				$this->_summary[ $next_run_key ] = $next_run_time;
-				self::save_summary();
-				self::debug( 'Set next ' . $type . ' cron run after ' . $ttl . ' seconds (at ' . gmdate( 'Y-m-d H:i:s', $next_run_time ) . ')' );
-			}
-
-			if ( ! $keep_going ) {
-				return;
+				// The row stays queued and is sent again, to fetch its result, once the deadline passes.
+				$this->_queue = $this->load_queue( $type );
+				if ( isset( $this->_queue[ $k ] ) ) {
+					$this->_queue[ $k ]['try_later'] = time() + (int) $res['try_later'];
+					if ( ! $this->save_queue( $type, $this->_queue ) ) {
+						// Unsaved, the row would be sent again at once: stop this run.
+						self::debug( '❌ try_later not saved [request] ' . substr( hash( 'sha256', (string) $k ), 0, 12 ) );
+						if ( ! wp_doing_cron() ) {
+							Admin_Display::error( __( 'The queue could not be saved: a request waiting for its QUIC.cloud result may be sent again too early.', 'litespeed-cache' ) );
+						}
+						return;
+					}
+				}
+				self::debug( 'try_later ' . (int) $res['try_later'] . 's [request] ' . substr( hash( 'sha256', (string) $k ), 0, 12 ) );
 			}
 		}
 	}
@@ -258,14 +379,14 @@ abstract class Cloud_Queue_Svc extends Base {
 	 *
 	 * @param string $queue_k Queue key.
 	 * @param array  $v       Queue item.
-	 * @return bool|string|array True on success, 'out_of_quota'/'svc_hot' to abort, [try_later=>ttl] to throttle, false on error.
+	 * @return bool|string|array True on success, 'out_of_quota'/'svc_hot' to abort (the item stays queued; 'svc_hot' also covers a rate_limit refusal), [try_later=>ttl] when the result is not ready yet, false on error.
 	 */
 	private function _send_req( $queue_k, $v ) {
 		$svc = $this->_svc_const();
 
 		$err       = false;
 		$allowance = $this->cls( 'Cloud' )->allowance( $svc, $err );
-		if ( ! $allowance ) {
+		if ( ! $allowance && ! $this->_free_item( $v ) ) {
 			self::debug( '❌ No credit: ' . $err );
 			$err && Admin_Display::error( Error::msg( $err ) );
 			return 'out_of_quota';
@@ -278,7 +399,6 @@ abstract class Cloud_Queue_Svc extends Base {
 		self::save_summary();
 
 		$data = $this->_build_payload( $queue_k, $v );
-		self::debug( 'Generating: ', $data );
 
 		$json = Cloud::post( $svc, $data, $this->_post_timeout() );
 		if ( ! is_array( $json ) ) {
@@ -288,6 +408,7 @@ abstract class Cloud_Queue_Svc extends Base {
 		if ( ! empty( $json['try_later'] ) ) {
 			$ttl = (int) $json['try_later'];
 			self::debug( 'Server requested try later: ' . $ttl . ' seconds' );
+			self::save_summary( [ $curr_key => 0 ], true );
 			return [ 'try_later' => $ttl ];
 		}
 
@@ -337,11 +458,12 @@ abstract class Cloud_Queue_Svc extends Base {
 
 		switch ( $type ) {
 			case static::TYPE_GEN:
-            static::cron( true );
+				static::cron( true );
+				$this->_try_later_notice();
 				break;
 
 			case static::TYPE_CLEAR_Q:
-            $this->clear_q( $this->_svc_id() );
+				$this->clear_q( $this->_svc_id() );
 				break;
 
 			default:

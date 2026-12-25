@@ -13,7 +13,9 @@ defined('WPINC') || exit();
 
 abstract class Root {
 
-	const CONF_FILE = '.litespeed_conf.dat';
+	const CONF_FILE        = '.litespeed_conf.php';
+	const CONF_FILE_LEGACY = '.litespeed_conf.dat';
+	const CONF_FILE_GUARD  = "<?php exit; // LiteSpeed Cache runtime configuration. Do not edit. ?>\n";
 	// Instance set
 	private static $_instances;
 
@@ -40,7 +42,7 @@ abstract class Root {
 	 * @access protected
 	 */
 	protected function _separate_mobile() {
-		return (wp_is_mobile() || apply_filters('litespeed_is_mobile', false)) && $this->conf(Base::O_CACHE_MOBILE);
+		return (Control::is_mobile() || apply_filters('litespeed_is_mobile', false)) && $this->conf(Base::O_CACHE_MOBILE);
 	}
 
 	/**
@@ -94,12 +96,19 @@ abstract class Root {
 	 * @since  3.0
 	 */
 	public function has_cache_folder( $type ) {
-		$subsite_id = is_multisite() && !is_network_admin() ? get_current_blog_id() : '';
+		return file_exists($this->_cache_folder($type));
+	}
 
-		if (file_exists(LITESPEED_STATIC_DIR . '/' . $type . '/' . $subsite_id)) {
-			return true;
-		}
-		return false;
+	/**
+	 * Cache folder for that type: the current site's on multisite, unless a network admin acts on all sites.
+	 *
+	 * @since 7.9.5
+	 * @param string $type Cache type.
+	 * @return string
+	 */
+	private function _cache_folder( $type ) {
+		$all_sites = is_network_admin() && did_action('plugins_loaded') && current_user_can('manage_network_options');
+		return LITESPEED_STATIC_DIR . '/' . $type . '/' . ( is_multisite() && !$all_sites ? get_current_blog_id() : '' );
 	}
 
 	/**
@@ -109,9 +118,7 @@ abstract class Root {
 	 */
 	protected function _maybe_mk_cache_folder( $type ) {
 		if (!$this->has_cache_folder($type)) {
-			$subsite_id = is_multisite() && !is_network_admin() ? get_current_blog_id() : '';
-			$path       = LITESPEED_STATIC_DIR . '/' . $type . '/' . $subsite_id;
-			mkdir($path, 0755, true);
+			mkdir($this->_cache_folder($type), 0755, true);
 		}
 	}
 
@@ -125,9 +132,7 @@ abstract class Root {
 			return;
 		}
 
-		$subsite_id = is_multisite() && !is_network_admin() ? get_current_blog_id() : '';
-
-		File::rrmdir(LITESPEED_STATIC_DIR . '/' . $type . '/' . $subsite_id);
+		File::rrmdir($this->_cache_folder($type));
 
 		// Clear All summary data
 		self::save_summary(false, false, true);
@@ -180,14 +185,20 @@ abstract class Root {
 	 *
 	 * @since  4.1
 	 * @since  4.3 Elevated to root.cls
+	 * @return bool Whether the file was written.
 	 */
 	public function save_queue( $type, $list ) {
 		$filepath_prefix = $this->_build_filepath_prefix($type);
 		$static_path     = LITESPEED_STATIC_DIR . $filepath_prefix . '.litespeed_conf.dat';
 
 		$data = \json_encode($list);
+		// An FPO queue that cannot be encoded keeps its old file: an empty one would read back as an empty queue.
+		if (false === $data && 'fpo' === $type) {
+			self::debugErr('Queue not saved: JSON encoding failed [type] ' . $type);
+			return false;
+		}
 
-		File::save($static_path, $data, true);
+		return true === File::save($static_path, $data, true);
 	}
 
 	/**
@@ -209,6 +220,55 @@ abstract class Root {
 			$msg = __('All QUIC.cloud service queues have been cleared.', 'litespeed-cache');
 			Admin_Display::success($msg);
 		}
+	}
+
+	/**
+	 * Encode runtime configuration into the guarded file format.
+	 *
+	 * @since 7.9.2
+	 */
+	public static function encode_conf_file( $data ) {
+		$json = \json_encode((object) $data, JSON_HEX_TAG);
+		return is_string($json) ? self::CONF_FILE_GUARD . $json : false;
+	}
+
+	/**
+	 * Parse a runtime configuration file: the guard followed by a JSON object, or (legacy) a bare JSON object.
+	 *
+	 * @since 7.9.2
+	 */
+	public static function parse_conf_file( $raw, $legacy = false ) {
+		if (!is_string($raw)) {
+			return false;
+		}
+		if (!$legacy) {
+			if (0 !== strncmp($raw, self::CONF_FILE_GUARD, strlen(self::CONF_FILE_GUARD))) {
+				return false;
+			}
+			$raw = substr($raw, strlen(self::CONF_FILE_GUARD));
+		}
+		$data = \json_decode($raw, true);
+		return is_array($data) ? $data : false;
+	}
+
+	/**
+	 * Read the runtime configuration: the guarded file first, the legacy plaintext file as fallback.
+	 *
+	 * @since 7.9.2
+	 */
+	public static function read_conf_file( $dir ) {
+		foreach ([ self::CONF_FILE => false, self::CONF_FILE_LEGACY => true ] as $name => $legacy) {
+			if (!is_file($dir . '/' . $name)) {
+				continue;
+			}
+			$data = self::parse_conf_file(file_get_contents($dir . '/' . $name), $legacy);
+			if (false !== $data) {
+				return $data;
+			}
+			// An existing but unreadable file usually means a root-owned 0600 copy (e.g. written by `wp --allow-root`); no-op unless debug logging is active.
+			self::debug('[Conf] Failed to read runtime configuration file: ' . $name);
+		}
+		return [];
 	}
 
 	/**
@@ -350,7 +410,8 @@ abstract class Root {
 			return null;
 		}
 
-		$val_setting = $this->conf($id, true);
+		// Missing-size rendering uses this legacy filter only as an enabled gate, with true as its input.
+		$val_setting = Base::O_MEDIA_ADD_MISSING_SIZES === $id ? true : $this->conf($id, true);
 		// if setting not found
 		if( null === $val_setting ){
 			$val_setting = '';
@@ -432,7 +493,8 @@ abstract class Root {
 			if (!$ori) {
 				$val = $this->const_overwritten($id);
 				if ($val !== null) {
-					defined('LSCWP_LOG') && Debug2::debug('[Conf] 🏛️ const option ' . $id . '=' . var_export($val, true));
+					// Constant overrides can contain credentials; log only the key.
+					defined('LSCWP_LOG') && Debug2::debug('[Conf] 🏛️ const option ' . $id);
 					return $val;
 				}
 
@@ -457,7 +519,8 @@ abstract class Root {
 			if (!$ori) {
 				$val = $this->const_overwritten($id);
 				if ($val !== null) {
-					defined('LSCWP_LOG') && Debug2::debug('[Conf] 🏛️ const option ' . $id . '=' . var_export($val, true));
+					// Constant overrides can contain credentials; log only the key.
+					defined('LSCWP_LOG') && Debug2::debug('[Conf] 🏛️ const option ' . $id);
 					return $val;
 				}
 			}
@@ -567,18 +630,40 @@ abstract class Root {
 	 * Dropin with prefix for WP's update_option
 	 *
 	 * @since 3.0
+	 * @return bool Whether the requested value can be read back.
 	 */
 	public static function update_option( $id, $v ) {
-		update_option(self::name($id), self::_maybe_encode($v));
+		$name    = self::name( $id );
+		$encoded = self::_maybe_encode( $v );
+		update_option( $name, $encoded );
+		$missing = new \stdClass();
+		$stored  = get_option( $name, $missing );
+		// WP skips the insert when the value is false and the row does not exist yet.
+		if ( $missing === $stored ) {
+			add_option( $name, $encoded );
+			$stored = get_option( $name, $missing );
+		}
+		return $stored === $encoded || ( is_scalar( $stored ) && is_scalar( $encoded ) && (string) $stored === (string) $encoded );
 	}
 
 	/**
 	 * Dropin with prefix for WP's update_site_option
 	 *
 	 * @since 3.0
+	 * @return bool Whether the requested value can be read back.
 	 */
 	public static function update_site_option( $id, $v ) {
-		update_site_option(self::name($id), self::_maybe_encode($v));
+		$name    = self::name( $id );
+		$encoded = self::_maybe_encode( $v );
+		update_site_option( $name, $encoded );
+		$missing = new \stdClass();
+		$stored  = get_site_option( $name, $missing );
+		// WP skips the insert when the value is false and the row does not exist yet.
+		if ( $missing === $stored ) {
+			add_site_option( $name, $encoded );
+			$stored = get_site_option( $name, $missing );
+		}
+		return $stored === $encoded || ( is_scalar( $stored ) && is_scalar( $encoded ) && (string) $stored === (string) $encoded );
 	}
 
 	/**

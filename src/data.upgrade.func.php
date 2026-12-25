@@ -11,8 +11,9 @@
 defined( 'WPINC' ) || exit();
 
 use LiteSpeed\Debug2;
-use LiteSpeed\Cloud;
 use LiteSpeed\Conf;
+use LiteSpeed\Data;
+use LiteSpeed\Htaccess;
 
 /**
  * Check whether a DB table exists.
@@ -53,7 +54,7 @@ function litespeed_update_7_0_1() {
 
 	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery
 	$list          = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM `{$tb_url}` WHERE url LIKE %s", 'https://%/' ), ARRAY_A );
-	$existing_urls = array();
+	$existing_urls = [];
 	if ($list) {
 		foreach ($list as $v) {
 			$existing_urls[] = $v['url'];
@@ -75,43 +76,6 @@ function litespeed_update_7_0_1() {
 		}
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery
 		$wpdb->query( $wpdb->prepare( "UPDATE `{$tb_url}` SET url = %s WHERE id = %d", $new_url, $v['id'] ) );
-	}
-}
-
-/**
- * Migrate from domain key to pk/sk for QC
- *
- * @since 7.0
- */
-function litespeed_update_7() {
-	Debug2::debug('[Data] v7 upgrade started');
-
-	$__cloud = Cloud::cls();
-
-	$domain_key = $__cloud->conf('api_key');
-	if (!$domain_key) {
-		Debug2::debug('[Data] No domain key, bypassed migration');
-		return;
-	}
-
-	$new_prepared = $__cloud->init_qc_prepare();
-	if (!$new_prepared && $__cloud->activated()) {
-		Debug2::debug('[Data] QC previously activated in v7, bypassed migration');
-		return;
-	}
-	$data = array(
-		'domain_key' => $domain_key,
-	);
-	$resp = $__cloud->post(Cloud::SVC_D_V3UPGRADE, $data);
-	if ( ! empty( $resp['qc_activated'] ) ) {
-		if ( 'deleted' !== $resp['qc_activated'] ) {
-			$cloud_summary_updates = array( 'qc_activated' => $resp['qc_activated'] );
-			if (!empty($resp['main_domain'])) {
-				$cloud_summary_updates['main_domain'] = $resp['main_domain'];
-			}
-			Cloud::save_summary($cloud_summary_updates);
-			Debug2::debug('[Data] Updated QC activated status to ' . $resp['qc_activated']);
-		}
 	}
 }
 
@@ -197,5 +161,108 @@ function litespeed_update_7_9() {
 	if ( litespeed_table_exists( $tb ) ) {
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
 		$wpdb->query( "DROP TABLE IF EXISTS `{$tb}`" );
+	}
+}
+
+/**
+ * Remove debug, purge and crawler logs still named by the v7.9.1 formula. [2026-10-14]
+ *
+ * The log files were renamed in v7.9.2, so the old copies were neither cleared nor downloadable; this runs regardless of the debug setting.
+ * Also flags LiteSpeed blocks v7.9.1 left in an ancestor .htaccess, which v7.9.2 no longer manages.
+ *
+ * @since 7.9.2
+ * @return void
+ */
+function litespeed_update_7_9_2() {
+	Debug2::remove_legacy_logs();
+
+	// v7.9.2 no longer writes outside the WordPress/frontend roots; point the administrator to any block left there.
+	Htaccess::cls()->notice_orphan_rules();
+}
+
+/**
+ * Drop the removed Inline CSS Async Lib option. [2026-11-11]
+ *
+ * @since 7.9.4
+ * @return void
+ */
+function litespeed_update_7_9_4() {
+	Conf::delete_option( 'optm-css_async_inline' );
+	Conf::delete_site_option( 'optm-css_async_inline' );
+}
+
+/**
+ * Store URL tags that do not fit the `url`(191) unique index prefix as hash keys. [2026-11-25]
+ *
+ * Raw rows of 191 bytes or more are rewritten in place to Data::url_key(), keeping their ids so every url_file child stays attached. A row whose key already exists is skipped by IGNORE and stays an unreachable leftover. Rows of exactly 500 characters may hold a URL truncated by non-strict SQL mode, so they are never converted. Orphaned url_file rows saved with url_id=0 by the failed inserts are removed (rows only, never the files they name). Re-runnable.
+ *
+ * @since 7.9.5
+ * @return void
+ */
+function litespeed_update_7_9_5() {
+	global $wpdb;
+
+	Debug2::debug( '[Data] v7.9.5 upgrade: converting long URL tags to hash keys' );
+
+	$tb_url = $wpdb->prefix . Data::TB_URL;
+	if ( ! litespeed_table_exists( $tb_url ) ) {
+		Debug2::debug( '[Data] Table `litespeed_url` not found, bypassed URL key migration' );
+		return;
+	}
+
+	// Ids stay the decimal strings the database returns: the column is BIGINT and a PHP int cast would collapse ids above 2147483647 on 32-bit PHP. Only ctype_digit strings are interpolated into SQL.
+	$last_id = '0';
+	do {
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, url FROM `{$tb_url}` WHERE id > {$last_id} AND LENGTH(url) >= %d AND CHAR_LENGTH(url) < %d ORDER BY id LIMIT %d", Data::URL_KEY_RAW_LIMIT, Data::URL_COLUMN_CHARS, Data::URL_KEY_UPGRADE_BATCH ), ARRAY_A );
+		if ( ! $rows ) {
+			if ( $wpdb->last_error ) {
+				Debug2::debug( '[Data] URL key migration: select failed after id ' . $last_id . ': ' . $wpdb->last_error );
+			}
+			break;
+		}
+
+		$fetched = count( $rows );
+		$cases   = [];
+		$keys    = [];
+		$ids     = [];
+		foreach ( $rows as $row ) {
+			$id = (string) $row['id'];
+			if ( ! ctype_digit( $id ) ) {
+				Debug2::debug( '[Data] URL key migration: skipped row with non-numeric id ' . $id );
+				continue;
+			}
+			$cases[] = "WHEN {$id} THEN %s";
+			$keys[]  = Data::url_key( $row['url'] );
+			$ids[]   = $id;
+		}
+
+		if ( $ids ) {
+			$sql = "UPDATE IGNORE `{$tb_url}` SET url = CASE id " . implode( ' ', $cases ) . ' END WHERE id IN (' . implode( ',', $ids ) . ')';
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery
+			$res = $wpdb->query( $wpdb->prepare( $sql, $keys ) );
+			if ( false === $res ) {
+				Debug2::debug( '[Data] URL key migration: update failed for ids ' . reset( $ids ) . '-' . end( $ids ) . ': ' . $wpdb->last_error );
+			}
+		}
+
+		// Rows come ORDER BY id, so the last fetched id moves the cursor past the whole batch and a row that cannot be updated never loops.
+		$last_row = end( $rows );
+		$last_id  = (string) $last_row['id'];
+		if ( ! ctype_digit( $last_id ) ) {
+			Debug2::debug( '[Data] URL key migration: stopped at non-numeric id ' . $last_id );
+			break;
+		}
+	} while ( $fetched >= Data::URL_KEY_UPGRADE_BATCH );
+
+	$tb_url_file = $wpdb->prefix . Data::TB_URL_FILE;
+	if ( ! litespeed_table_exists( $tb_url_file ) ) {
+		Debug2::debug( '[Data] Table `litespeed_url_file` not found, bypassed orphan cleanup' );
+		return;
+	}
+
+	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery
+	if ( false === $wpdb->query( "DELETE FROM `{$tb_url_file}` WHERE url_id = 0" ) ) {
+		Debug2::debug( '[Data] URL key migration: orphan cleanup failed: ' . $wpdb->last_error );
 	}
 }

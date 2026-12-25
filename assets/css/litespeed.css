@@ -108,12 +108,12 @@ input[type='checkbox'].litespeed-tiny-toggle:checked:after {
 	border: 0 !important;
 }
 
-.block-editor__container input[type='checkbox'].litespeed-tiny-toggle:before {
+body:not([class^="branch-7"]):not([class*=" branch-7"]) .block-editor__container input[type='checkbox'].litespeed-tiny-toggle:before {
 	top: 5px;
 	left: 7px;
 }
 
-.block-editor__container input[type='checkbox'].litespeed-tiny-toggle:checked:before {
+body:not([class^="branch-7"]):not([class*=" branch-7"]) .block-editor__container input[type='checkbox'].litespeed-tiny-toggle:checked:before {
 	left: 23px;
 }
 
@@ -1151,7 +1151,7 @@ h3 .litespeed-learn-more {
 	color: #fff;
 }
 
-body:not(.branch-7) .litespeed-wrap .button:not(.litespeed-btn-large) .dashicons {
+body:not([class^="branch-7"]):not([class*=" branch-7"]) .litespeed-wrap .button:not(.litespeed-btn-large) .dashicons {
 	position: relative;
 	top: -0.075em;
 	vertical-align: middle;
@@ -1513,6 +1513,11 @@ body:not(.branch-7) .litespeed-wrap .button:not(.litespeed-btn-large) .dashicons
 	display: none;
 }
 
+/* A status tag, not a link: no pointer on hover. */
+.litespeed-label-beta:hover {
+	cursor: default;
+}
+
 .litespeed-label-regular {
 	font-size: 1em;
 }
@@ -1677,6 +1682,21 @@ ul.litespeed-shell-body {
 /* =======================================
 			CALLOUT / NOTICE
 ======================================= */
+
+/* A warning as a title and text with a warning bar beside it: no box. */
+.litespeed-note-warning {
+	margin: 0 0 20px;
+	padding: 0 12px;
+	border-inline-start: 4px solid #dba617;
+}
+
+.litespeed-note-warning h4 {
+	margin: 0 0 0.5em;
+}
+
+.litespeed-note-warning p {
+	margin: 0;
+}
 
 .litespeed-callout {
 	margin: 1.5rem 0;
@@ -1980,9 +2000,9 @@ input.litespeed-input-warning {
 	top: 0;
 }
 
-body:not(.branch-7) .litespeed-form-action.button .dashicons,
-body:not(.branch-7) .litespeed-link-with-icon.button .dashicons,
-body:not(.branch-7) .litespeed-collection-button.button .dashicons {
+body:not([class^="branch-7"]):not([class*=" branch-7"]) .litespeed-form-action.button .dashicons,
+body:not([class^="branch-7"]):not([class*=" branch-7"]) .litespeed-link-with-icon.button .dashicons,
+body:not([class^="branch-7"]):not([class*=" branch-7"]) .litespeed-collection-button.button .dashicons {
 	line-height: 1.2;
 }
 
@@ -2625,22 +2645,26 @@ g.litespeed-pie_info .litespeed-pie-done {
 }
 
 .litespeed-cache_page_litespeed-img_optm .nav-tab-wrapper,
-.litespeed-cache_page_litespeed-cdn .nav-tab-wrapper {
+.litespeed-cache_page_litespeed-cdn .nav-tab-wrapper,
+.litespeed-cache_page_litespeed-fpo .nav-tab-wrapper {
 	border-bottom-color: #e5e5e5;
 }
 
 .litespeed-cache_page_litespeed-img_optm .litespeed-body,
-.litespeed-cache_page_litespeed-cdn .litespeed-body {
+.litespeed-cache_page_litespeed-cdn .litespeed-body,
+.litespeed-cache_page_litespeed-fpo .litespeed-body {
 	box-shadow: none;
 }
 
 .litespeed-cache_page_litespeed-img_optm .litespeed-wrap .nav-tab:not(.nav-tab-active),
-.litespeed-cache_page_litespeed-cdn .litespeed-wrap .nav-tab:not(.nav-tab-active) {
+.litespeed-cache_page_litespeed-cdn .litespeed-wrap .nav-tab:not(.nav-tab-active),
+.litespeed-cache_page_litespeed-fpo .litespeed-wrap .nav-tab:not(.nav-tab-active) {
 	border-bottom-color: #e5e5e5;
 }
 
 .litespeed-cache_page_litespeed-img_optm .nav-tab-active,
-.litespeed-cache_page_litespeed-cdn .nav-tab-active {
+.litespeed-cache_page_litespeed-cdn .nav-tab-active,
+.litespeed-cache_page_litespeed-fpo .nav-tab-active {
 	border-left-color: #e5e5e5;
 	border-right-color: #e5e5e5;
 	border-top-color: #e5e5e5;
@@ -2649,7 +2673,8 @@ g.litespeed-pie_info .litespeed-pie-done {
 }
 
 .litespeed-cache_page_litespeed-img_optm [data-litespeed-layout='summary'],
-.litespeed-cache_page_litespeed-cdn [data-litespeed-layout='qc'] {
+.litespeed-cache_page_litespeed-cdn [data-litespeed-layout='qc'],
+.litespeed-cache_page_litespeed-fpo [data-litespeed-layout='summary'] {
 	margin: -2px -21px -21px -21px;
 	background: #f0f0f1;
 }
@@ -2968,6 +2993,114 @@ g.litespeed-pie_info .litespeed-pie-done {
 	margin-left: -20px;
 	margin-right: -20px;
 	margin-bottom: -0.55em !important;
+}
+
+.litespeed-postbox div.litespeed-usage-sub {
+	padding: 0.75em 20px 0 20px;
+	border-top: 1px dashed #eee;
+	margin: 0.55em -20px 0 -20px;
+}
+
+.litespeed-dashboard-stats-wrapper .litespeed-postbox-plan {
+	flex: 0 1 560px;
+}
+
+.litespeed-usage-plan {
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: 28px;
+}
+
+.litespeed-usage-plan strong.litespeed-primary {
+	display: block;
+	font-size: 72px;
+	font-weight: 700;
+	line-height: 1.1;
+	white-space: nowrap;
+}
+
+.litespeed-usage-plan > div:first-child {
+	flex: 0 0 auto;
+}
+
+.litespeed-usage-plan p {
+	margin: 2px 0;
+}
+
+@media screen and (max-width: 569px) {
+	.litespeed-usage-plan {
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.litespeed-usage-plan strong.litespeed-primary {
+		font-size: 44px;
+	}
+}
+
+.litespeed-wrap .litespeed-usage-sub span.litespeed-label-usage {
+	border-bottom: 0;
+}
+
+.litespeed-usage-bar {
+	display: flex;
+	gap: 2px;
+	height: 8px;
+	margin-bottom: 6px;
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+.litespeed-usage-bar i {
+	flex: 1 0 2px;
+}
+
+.litespeed-usage-sub .litespeed-label-usage {
+	display: inline-block;
+	margin: 0 4px 4px 0;
+}
+
+.litespeed-usage-sub .litespeed-label-usage,
+.litespeed-usage-sub .litespeed-label-usage:hover,
+.litespeed-usage-sub .litespeed-label-usage:focus {
+	color: #0b0b0b;
+}
+
+.litespeed-usage-c0 {
+	background: #898781;
+}
+
+.litespeed-usage-c1 {
+	background: #256abf;
+}
+
+.litespeed-usage-c2 {
+	background: #eb6834;
+}
+
+.litespeed-usage-c3 {
+	background: #1baf7a;
+}
+
+.litespeed-usage-c4 {
+	background: #eda100;
+}
+
+.litespeed-usage-c5 {
+	background: #e87ba4;
+}
+
+.litespeed-usage-c6 {
+	background: #008300;
+}
+
+.litespeed-usage-sub .litespeed-usage-c1,
+.litespeed-usage-sub .litespeed-usage-c1:hover,
+.litespeed-usage-sub .litespeed-usage-c1:focus,
+.litespeed-usage-sub .litespeed-usage-c6,
+.litespeed-usage-sub .litespeed-usage-c6:hover,
+.litespeed-usage-sub .litespeed-usage-c6:focus {
+	color: #fff;
 }
 
 .litespeed-postbox.litespeed-postbox-partner .inside {

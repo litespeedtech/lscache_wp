@@ -24,6 +24,7 @@ $third_cls = array(
 	'Caldera_Forms',
 	'Divi_Theme_Builder',
 	'Facetwp',
+	'Kadence_Blocks',
 	'LiteSpeed_Check',
 	'Theme_My_Login',
 	'User_Switching',
@@ -31,6 +32,7 @@ $third_cls = array(
 	'WooCommerce',
 	'WC_PDF_Product_Vouchers',
 	'Woo_Paypal',
+	'Woodmart',
 	'Wp_Polls',
 	'WP_PostRatings',
 	'Wpdiscuz',
@@ -47,6 +49,7 @@ foreach ($third_cls as $cls) {
 // Preload needed for certain thirdparty
 add_action('litespeed_init', 'LiteSpeed\Thirdparty\Divi_Theme_Builder::preload');
 add_action('litespeed_init', 'LiteSpeed\Thirdparty\WooCommerce::preload');
+add_action('litespeed_init', 'LiteSpeed\Thirdparty\WCML::preload');
 add_action('litespeed_init', 'LiteSpeed\Thirdparty\NextGenGallery::preload');
 add_action('litespeed_init', 'LiteSpeed\Thirdparty\AMP::preload');
 add_action('litespeed_init', 'LiteSpeed\Thirdparty\Elementor::preload');

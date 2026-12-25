@@ -72,7 +72,7 @@ trait Cloud_Request {
 
 		$url .= '?' . http_build_query( $param );
 
-		self::debug( 'getting from : ' . $url );
+		self::debug( 'Cloud GET [service] ' . $service );
 
 		self::save_summary( [ 'curr_request.' . $service_tag => time() ] );
 		File::save( $this->_qc_time_file( $service_tag, 'curr' ), time(), true );
@@ -98,10 +98,13 @@ trait Cloud_Request {
 	 * @return bool|string
 	 */
 	private function _maybe_cloud( $service_tag ) {
+		// A refusal before the request leaves: a queue service pauses its run and keeps its items; other services get false.
+		$refused = in_array( $service_tag, self::$_queue_svc_set, true ) ? 'svc_hot' : false;
+
 		$site_url = site_url();
 		if ( ! wp_http_validate_url( $site_url ) ) {
 			self::debug( 'wp_http_validate_url failed: ' . $site_url );
-			return false;
+			return $refused;
 		}
 
 		// Deny if is IP
@@ -109,13 +112,13 @@ trait Cloud_Request {
 			self::debug( 'IP home url is not allowed for cloud service.' );
 			$msg = __( 'In order to use QC services, need a real domain name, cannot use an IP.', 'litespeed-cache' );
 			Admin_Display::error( $msg );
-			return false;
+			return $refused;
 		}
 
-		// If in valid err_domains, bypass request
-		if ( $this->_is_err_domain( $site_url ) ) {
+		// If in valid err_domains, bypass request. Activation requests still go out, so the server can check the domain again.
+		if ( ! in_array( $service_tag, [ self::API_REST_ECHO, self::SVC_D_ACTIVATE ], true ) && $this->_is_err_domain( $site_url ) ) {
 			self::debug( 'home url is in err_domains, bypass request: ' . $site_url );
-			return false;
+			return $refused;
 		}
 
 		// we don't want the `img_optm-taken` to fail at any given time
@@ -163,7 +166,8 @@ trait Cloud_Request {
 						Admin_Display::error( [ 'cloud_trylater' => $msg ] );
 					}
 
-					return false;
+					// A queue service pauses its run instead of dropping every remaining item unsent.
+					return $refused;
 				}
 			} else {
 				// May fail to store to db if db is oc cached/dead/locked/readonly. Need to store to file to prevent from duplicate calls
@@ -173,7 +177,7 @@ trait Cloud_Request {
 					$expired      = (int) $last_request + $expiration_req * 10 - time();
 					if ( $expired > 0 ) {
 						self::debug( '❌ try [' . $service_tag . '] after ' . $expired . ' seconds' );
-						return false;
+						return $refused;
 					}
 				}
 				// For ver check, additional check to prevent frequent calls as old DB ver may be cached
@@ -197,7 +201,7 @@ trait Cloud_Request {
 
 		if ( ! $this->activated() && self::SVC_D_ACTIVATE !== $service_tag ) {
 			Admin_Display::error( Error::msg( 'qc_setup_required' ) );
-			return false;
+			return $refused;
 		}
 
 		return true;
@@ -221,7 +225,7 @@ trait Cloud_Request {
 			wp_delete_file( $legacy_file );
 		}
 		$service_tag = preg_replace( '/[^a-zA-Z0-9]/', '', $service_tag );
-		return LITESPEED_STATIC_DIR . '/qc.' . $type . '.' . $service_tag;
+		return LITESPEED_STATIC_DIR . '/qc.' . $type . '.' . get_current_blog_id() . '.' . $service_tag;
 	}
 
 	/**
@@ -254,7 +258,7 @@ trait Cloud_Request {
 	 * @param string     $service  Service name/route.
 	 * @param array|bool $data     Payload data or false to omit.
 	 * @param int|false  $time_out Timeout seconds or false for default.
-	 * @return mixed Response payload or false on failure.
+	 * @return mixed Response payload, 'svc_hot' when a queue service must pause, or false on failure.
 	 */
 	public static function post( $service, $data = false, $time_out = false ) {
 		$instance = self::cls();
@@ -270,7 +274,7 @@ trait Cloud_Request {
 	 * @param string     $service  Service name/route.
 	 * @param array|bool $data     Payload data or false to omit.
 	 * @param int|false  $time_out Timeout seconds or false for default.
-	 * @return mixed Response payload or false on failure.
+	 * @return mixed Response payload, 'svc_hot' when a queue service must pause, or false on failure.
 	 */
 	private function _post( $service, $data = false, $time_out = false ) {
 		$service_tag = $service;
@@ -286,7 +290,8 @@ trait Cloud_Request {
 
 		$server = $this->detect_cloud( $service );
 		if ( ! $server ) {
-			return;
+			// No node: the request did not leave, so a queue service pauses and keeps its items.
+			return in_array( $service_tag, self::$_queue_svc_set, true ) ? 'svc_hot' : null;
 		}
 
 		$url = $server . '/' . $this->_maybe_queue( $service );
@@ -297,16 +302,6 @@ trait Cloud_Request {
 			$data['service_type'] = $service; // For queue distribution usage
 		}
 
-		// Encrypt service as signature
-		// $signature_ts = time();
-		// $sign_data = [
-		// 'service_tag' => $service_tag,
-		// 'ts' => $signature_ts,
-		// ];
-		// $data['signature_b64'] = $this->_sign_b64(implode('', $sign_data));
-		// $data['signature_ts'] = $signature_ts;
-
-		self::debug( 'data', $data );
 		$param = [
 			'site_url'    => site_url(), // Need to use site_url() as WPML case may change home_url() for diff langs (no need to treat as alias for multi langs)
 			'main_domain' => ! empty( $this->_summary['main_domain'] ) ? $this->_summary['main_domain'] : '',
@@ -343,7 +338,7 @@ trait Cloud_Request {
 	 * @param string      $service     Service name.
 	 * @param string      $service_tag Service tag including action.
 	 * @param string      $server      Server URL.
-	 * @return array|false Parsed JSON array or false on failure.
+	 * @return array|string|false Parsed JSON array, 'svc_hot' when a queue service is rate limited, or false on failure.
 	 */
 	private function _parse_response( $response, $service, $service_tag, $server ) {
 		// If show the error or not if failed
@@ -374,10 +369,10 @@ trait Cloud_Request {
 		$json = \json_decode( $response['body'], true );
 
 		if ( ! is_array( $json ) ) {
-			self::debugErr( 'failed to decode response json: ' . $response['body'] );
+			self::debugErr( 'Failed to decode Cloud response JSON.' );
 
 			if ( $visible_err ) {
-				$msg = esc_html__( 'Failed to request via WordPress', 'litespeed-cache' ) . ': ' . esc_html( $response['body'] ) . ' [server] ' . esc_html( $server ) . ' [service] ' . esc_html( $service );
+				$msg = esc_html__( 'Failed to request via WordPress', 'litespeed-cache' ) . ' [server] ' . esc_html( $server ) . ' [service] ' . esc_html( $service );
 				Admin_Display::error( $msg );
 
 				// Tmp disabled this node from reusing in 1 day
@@ -423,7 +418,13 @@ trait Cloud_Request {
 				self::debugErr( 'Cloud server rate limit exceeded.' );
 				$msg = __( 'Cloud server refused the current request due to rate limiting. Please try again later.', 'litespeed-cache' );
 				Admin_Display::error( $msg );
-				return false;
+				// Other services keep their timestamps: `last_request` would pass for a fresh answer (d/usage would keep a stale balance for a day).
+				if ( ! in_array( $service_tag, self::$_queue_svc_set, true ) ) {
+					return false;
+				}
+				// A queue service: answered, so not in flight (the `_ttl` saved above is the cool-down, not the 300s gate); it pauses its run and keeps the item.
+				$this->_finish_request( $service_tag );
+				return 'svc_hot';
 			}
 
 			if ( 'heavy_load' === $json['_code'] || 'redetect_node' === $json['_code'] ) {
@@ -441,7 +442,7 @@ trait Cloud_Request {
 				'We are working hard to improve your online service experience. The service will be unavailable while we work. We apologize for any inconvenience.',
 				'litespeed-cache'
 			);
-			$msg .= ' ' . $json['_503'] . ' [server] ' . esc_html( $server ) . ' [service] ' . esc_html( $service );
+			$msg .= ' ' . esc_html( $json['_503'] ) . ' [server] ' . esc_html( $server ) . ' [service] ' . esc_html( $service );
 			Admin_Display::error( $msg );
 
 			// Force redetect node
@@ -456,6 +457,23 @@ trait Cloud_Request {
 			return false;
 		}
 
+		$this->_finish_request( $service_tag );
+
+		self::debug2( 'response ok' );
+
+		// Only successful request return Array
+		return $json;
+	}
+
+	/**
+	 * Mark a request QUIC.cloud answered as finished: clears the unfinished-request gate (summary and file) and records the last request time.
+	 *
+	 * @since 7.9.5
+	 *
+	 * @param string $service_tag Service tag including action.
+	 * @return void
+	 */
+	private function _finish_request( $service_tag ) {
 		$curr_request = $this->_summary[ 'curr_request.' . $service_tag ];
 		self::save_summary([
 			'last_request.' . $service_tag => $curr_request,
@@ -463,15 +481,6 @@ trait Cloud_Request {
 		]);
 		File::save( $this->_qc_time_file( $service_tag ), $curr_request, true );
 		File::save( $this->_qc_time_file( $service_tag, 'curr' ), 0, true );
-
-		if ( $json ) {
-			self::debug2( 'response ok', $json );
-		} else {
-			self::debug2( 'response ok' );
-		}
-
-		// Only successful request return Array
-		return $json;
 	}
 
 	/**
@@ -488,7 +497,7 @@ trait Cloud_Request {
 	public function extract_msg( $json, $service, $server = false, $is_callback = false ) {
 		if ( ! empty( $json['_info'] ) ) {
 			self::debug( '_info: ' . $json['_info'] );
-			$msg  = __( 'Message from QUIC.cloud server', 'litespeed-cache' ) . ': ' . $json['_info'];
+			$msg  = __( 'Message from QUIC.cloud server', 'litespeed-cache' ) . ': ' . esc_html( $json['_info'] );
 			$msg .= $this->_parse_link( $json );
 			Admin_Display::info( $msg );
 			unset( $json['_info'] );
@@ -496,7 +505,7 @@ trait Cloud_Request {
 
 		if ( ! empty( $json['_note'] ) ) {
 			self::debug( '_note: ' . $json['_note'] );
-			$msg  = __( 'Message from QUIC.cloud server', 'litespeed-cache' ) . ': ' . $json['_note'];
+			$msg  = __( 'Message from QUIC.cloud server', 'litespeed-cache' ) . ': ' . esc_html( $json['_note'] );
 			$msg .= $this->_parse_link( $json );
 			Admin_Display::note( $msg );
 			unset( $json['_note'] );
@@ -504,7 +513,7 @@ trait Cloud_Request {
 
 		if ( ! empty( $json['_success'] ) ) {
 			self::debug( '_success: ' . $json['_success'] );
-			$msg  = __( 'Good news from QUIC.cloud server', 'litespeed-cache' ) . ': ' . $json['_success'];
+			$msg  = __( 'Good news from QUIC.cloud server', 'litespeed-cache' ) . ': ' . esc_html( $json['_success'] );
 			$msg .= $this->_parse_link( $json );
 			Admin_Display::success( $msg );
 			unset( $json['_success'] );
@@ -513,7 +522,7 @@ trait Cloud_Request {
 		// Upgrade is required
 		if ( ! empty( $json['_err_req_v'] ) ) {
 			self::debug( '_err_req_v: ' . $json['_err_req_v'] );
-			$msg = sprintf( __( '%1$s plugin version %2$s required for this action.', 'litespeed-cache' ), Core::NAME, 'v' . $json['_err_req_v'] . '+' ) .
+			$msg = sprintf( __( '%1$s plugin version %2$s required for this action.', 'litespeed-cache' ), Core::NAME, 'v' . esc_html( $json['_err_req_v'] ) . '+' ) .
 				' [server] ' . esc_html( $server ) . ' [service] ' . esc_html( $service );
 
 			// Append upgrade link
@@ -526,43 +535,63 @@ trait Cloud_Request {
 
 		// Parse _carry_on info
 		if ( ! empty( $json['_carry_on'] ) ) {
-			self::debug( 'Carry_on usage', $json['_carry_on'] );
+			self::debug( 'Processing Cloud carry-on data.' );
 			// Store generic info
 			foreach ( [ 'usage', 'promo', 'mini_html', 'partner', '_error', '_info', '_note', '_success' ] as $v ) {
 				if ( isset( $json['_carry_on'][ $v ] ) ) {
 					switch ( $v ) {
 						case 'usage':
-                        $usage_svc_tag                               = in_array( $service, [ self::SVC_CCSS, self::SVC_UCSS, self::SVC_VPI ], true ) ? self::SVC_PAGE_OPTM : $service;
-                        $this->_summary[ 'usage.' . $usage_svc_tag ] = $json['_carry_on'][ $v ];
+							// Usage v4 carries the same `optm` / `cdn` items as the `d/usage` response.
+							if ( is_array( $json['_carry_on'][ $v ]['optm'] ?? null ) ) {
+								// The cycle end is a timestamp, or null when there is no reset.
+								if ( array_key_exists( 'cycle_end', $json['_carry_on'][ $v ] ) && ( null === $json['_carry_on'][ $v ]['cycle_end'] || is_numeric( $json['_carry_on'][ $v ]['cycle_end'] ) ) ) {
+									$this->_summary['usage.cycle_end'] = (int) $json['_carry_on'][ $v ]['cycle_end'];
+								}
+								foreach ( [ 'optm', 'cdn', 'plan', 'plan_desc' ] as $k2 ) {
+									$v2 = isset( $json['_carry_on'][ $v ][ $k2 ] ) ? $json['_carry_on'][ $v ][ $k2 ] : null;
+									// Only the items carried are refreshed (an empty one clears it); usage items must be arrays, plan fields strings.
+									if ( 0 === strpos( $k2, 'plan' ) ? is_string( $v2 ) : is_array( $v2 ) ) {
+										// A service response may carry only its own `sub_svc` entry: merge by key so the others stay.
+										if ( 'optm' === $k2 && $v2 && ! empty( $this->_summary['usage.optm']['sub_svc'] ) && is_array( $this->_summary['usage.optm']['sub_svc'] ) ) {
+											$v2['sub_svc'] = array_merge( $this->_summary['usage.optm']['sub_svc'], ! empty( $v2['sub_svc'] ) && is_array( $v2['sub_svc'] ) ? $v2['sub_svc'] : [] );
+										}
+										$this->_summary[ 'usage.' . $k2 ] = $v2;
+									}
+								}
+								break;
+							}
+							$usage_svc_tag                               = in_array( $service, [ self::SVC_CCSS, self::SVC_UCSS, self::SVC_VPI ], true ) ? self::SVC_PAGE_OPTM : $service;
+							$this->_summary[ 'usage.' . $usage_svc_tag ] = $json['_carry_on'][ $v ];
 							break;
 
 						case 'promo':
-                        if ( empty( $this->_summary[ $v ] ) || ! is_array( $this->_summary[ $v ] ) ) {
+							if ( empty( $this->_summary[ $v ] ) || ! is_array( $this->_summary[ $v ] ) ) {
 								$this->_summary[ $v ] = [];
 							}
-                        $this->_summary[ $v ][] = $json['_carry_on'][ $v ];
+							$this->_summary[ $v ][] = $json['_carry_on'][ $v ];
 							break;
 
 						case 'mini_html':
-                        foreach ( $json['_carry_on'][ $v ] as $k2 => $v2 ) {
+							foreach ( $json['_carry_on'][ $v ] as $k2 => $v2 ) {
 								if ( 0 === strpos( $k2, 'ttl.' ) ) {
-                                $v2 += time();
-									}
+									$v2 = time() + ( is_numeric( $v2 ) ? (int) $v2 : 0 );
+								}
 								$this->_summary[ $v ][ $k2 ] = $v2;
 							}
 							break;
 
 						case 'partner':
-                        $this->_summary[ $v ] = $json['_carry_on'][ $v ];
+							$this->_summary[ $v ] = $json['_carry_on'][ $v ];
 							break;
 
 						case '_error':
 						case '_info':
 						case '_note':
 						case '_success':
-                        $color_mode = substr( $v, 1 );
-                        $msgs       = $json['_carry_on'][ $v ];
-                        Admin_Display::add_unique_notice( $color_mode, $msgs, true );
+							$color_mode = substr( $v, 1 );
+							$msgs       = $json['_carry_on'][ $v ];
+							$msgs       = is_array( $msgs ) ? array_map( 'esc_html', $msgs ) : esc_html( $msgs );
+							Admin_Display::add_unique_notice( $color_mode, $msgs, true );
 							break;
 
 						default:
@@ -577,7 +606,7 @@ trait Cloud_Request {
 		// Parse general error msg
 		if ( ! $is_callback && ( empty( $json['_res'] ) || 'ok' !== $json['_res'] ) ) {
 			$json_msg = ! empty( $json['_msg'] ) ? $json['_msg'] : 'unknown';
-			self::debug( '❌ _err: ' . $json_msg, $json );
+			self::debug( '❌ _err: ' . $json_msg );
 
 			$str_translated = Error::msg( $json_msg );
 			$msg            = __( 'Failed to communicate with QUIC.cloud server', 'litespeed-cache' ) . ': ' . $str_translated . ' [server] ' . esc_html( $server ) . ' [service] ' . esc_html( $service );

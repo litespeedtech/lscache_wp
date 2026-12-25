@@ -12,21 +12,23 @@ namespace LiteSpeed;
 
 defined( 'WPINC' ) || exit;
 
-$menu_list = array(
+$menu_list = [
 	'purge' => esc_html__( 'Purge', 'litespeed-cache' ),
-);
+];
 
 if ( ! $this->_is_network_admin ) {
 	$menu_list['import_export'] = esc_html__( 'Import / Export', 'litespeed-cache' );
 }
 
-if ( ! $this->_is_multisite || $this->_is_network_admin ) {
+if ( ( ! $this->_is_multisite || $this->_is_network_admin ) && ( ! defined( 'LITESPEED_DISABLE_HTACCESS_VIEWER' ) || ! LITESPEED_DISABLE_HTACCESS_VIEWER ) ) {
 	$menu_list['edit_htaccess'] = esc_html__( 'View .htaccess', 'litespeed-cache' );
 }
 
 if ( ! $this->_is_network_admin ) {
 	$menu_list['heartbeat'] = esc_html__( 'Heartbeat', 'litespeed-cache' );
-	$menu_list['report']    = esc_html__( 'Report', 'litespeed-cache' );
+	if ( ! is_multisite() || current_user_can( 'manage_network_options' ) ) {
+		$menu_list['report'] = esc_html__( 'Report', 'litespeed-cache' );
+	}
 }
 
 if ( ! $this->_is_multisite || $this->_is_network_admin ) {

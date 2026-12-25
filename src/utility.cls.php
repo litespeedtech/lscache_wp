@@ -14,6 +14,266 @@ defined( 'WPINC' ) || exit();
  * Miscellaneous utility methods used across the plugin.
  */
 class Utility extends Root {
+	/**
+	 * Consume complete HTML tokens before looking inside them. Raw-text bodies and
+	 * quoted attributes must never be rescanned as sibling tags. This is a lexical
+	 * boundary for rewrites, not a sanitizer or a replacement for KSES.
+	 */
+	const HTML_ATTR_PATTERN = '(?:[\x09\x0a\x0c\x0d /]+|[^\x09\x0a\x0c\x0d />=]+(?:[\x09\x0a\x0c\x0d ]*=[\x09\x0a\x0c\x0d ]*(?>"[^"]*(?:"|\z)|\'[^\']*(?:\'|\z)|[^\x09\x0a\x0c\x0d >]*))?|=)*+';
+
+	private const HTML_TOKEN_PREFIX = '~' . self::HTML_TOKEN_BRANCHES;
+
+	private const HTML_TOKEN_BRANCHES = '<!--(?:>|->|.*?(?:-->|--!>|\z))'
+		. '|<!\[CDATA\[.*?(?:\]\]>|\z)'
+		. '|<!DOCTYPE(?:[^\'">]|"[^"]*(?:"|\z)|\'[^\']*(?:\'|\z))*(?:>|\z)'
+		. '|<![^>]*(?:>|\z)|<\?[^>]*(?:>|\z)'
+		. '|<plaintext(?=[\x09\x0a\x0c\x0d />])[^>]*>.*\z'
+		. '|<(?P<raw>script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\x09\x0a\x0c\x0d />])'
+		. '(?P<raw_attrs>' . self::HTML_ATTR_PATTERN . ')>(?P<body>';
+
+	private const HTML_TOKEN_SUFFIX = ')(?P<close></(?P=raw)(?=[\x09\x0a\x0c\x0d />])' . self::HTML_ATTR_PATTERN . '>|\z)'
+		. '|<(?P<tag>[a-z][^\x09\x0a\x0c\x0d />]*)(?P<attrs>' . self::HTML_ATTR_PATTERN . ')(?P<end>>|\z)'
+		. '|</[a-z][^\x09\x0a\x0c\x0d />]*' . self::HTML_ATTR_PATTERN . '(?:>|\z)'
+		. '|</[^>]*(?:>|\z)~is';
+
+	// A raw-text body takes runs without `<` whole and stops only before its complete end tag, so large blocks never backtrack past PCRE limits.
+	private const HTML_RAW_END = '</(?P=raw)(?=[\x09\x0a\x0c\x0d />])' . self::HTML_ATTR_PATTERN . '>';
+
+	const HTML_TOKEN_PATTERN = self::HTML_TOKEN_PREFIX . '[^<]*+(?:(?!' . self::HTML_RAW_END . ')<[^<]*+)*+' . self::HTML_TOKEN_SUFFIX;
+
+	/**
+	 * Lazy attribute-token prefix for `\A(<tag\b PREFIX)\s+name\s*=` rewrites of one opening tag.
+	 *
+	 * Quotes are consumed only as a complete value after `=`, and no branch consumes a lone quote or `=`, so an unquoted value may contain quotes (`data-x=it's`) while an unclosed quote (`alt="x src=/evil>`) makes the whole match fail and the tag stays untouched.
+	 */
+	const HTML_ATTR_PREFIX = '(?>[\x09\x0a\x0c\x0d ]+|[^\x09\x0a\x0c\x0d "\'>=]+|=[\x09\x0a\x0c\x0d ]*"[^"]*"|=[\x09\x0a\x0c\x0d ]*\'[^\']*\'|=[\x09\x0a\x0c\x0d ]*[^\x09\x0a\x0c\x0d "\'>][^\x09\x0a\x0c\x0d >]*|=(?=[\x09\x0a\x0c\x0d >]))*?';
+
+	// HTML whitespace for use inside a character class. PCRE `\s` also matches 0x0B, which HTML treats as an ordinary character.
+	const HTML_WS = '\x09\x0a\x0c\x0d ';
+
+	// Walk the attributes of one opening tag from its start: 1 separator, 2 name, 3 equals sign with its whitespace, 4 raw value. Use with preg_replace_callback(); a valueless attribute matches without groups.
+	const HTML_ATTR_WALK = '~\G([\x09\x0a\x0c\x0d /]+|(?<=["\']))([^\x09\x0a\x0c\x0d =/>]+)([\x09\x0a\x0c\x0d ]*=[\x09\x0a\x0c\x0d ]*)("[^"]*"|\'[^\']*\'|[^\x09\x0a\x0c\x0d >]+)|\G(?:[\x09\x0a\x0c\x0d /]+|(?<=["\']))[^\x09\x0a\x0c\x0d =/>]++(?![\x09\x0a\x0c\x0d ]*=)~';
+	// CDATA can contain raw-element end tags inside an opaque foreign block.
+	private const HTML_OPAQUE_BODY = '[^<]*+(?:(?:<!\[CDATA\[.*?(?:\]\]>|\z)|(?!' . self::HTML_RAW_END . ')<)[^<]*+)*+';
+
+	private const HTML_OPAQUE_TOKEN_PATTERN = self::HTML_TOKEN_PREFIX . self::HTML_OPAQUE_BODY . self::HTML_TOKEN_SUFFIX;
+
+	// Names whose self-closing form is an empty element inside an svg or math block; script, textarea and noframes stay raw text because frameset and legacy select modes read them that way.
+	private const HTML_FOREIGN_EMPTY_NAMES = 'style|title';
+
+	// Inside an svg or math block, match a style or title opener as a bare tag before the raw-text branch; every other token matches as in HTML_OPAQUE_TOKEN_PATTERN.
+	private const HTML_FOREIGN_TOKEN_PATTERN = '~<(?P<bare>' . self::HTML_FOREIGN_EMPTY_NAMES . ')(?=[\x09\x0a\x0c\x0d />])(?P<bare_attrs>' . self::HTML_ATTR_PATTERN . ')>|' . self::HTML_TOKEN_BRANCHES . self::HTML_OPAQUE_BODY . self::HTML_TOKEN_SUFFIX;
+
+	/**
+	 * Walk HTML boundaries, retaining opaque blocks without stopping later rewrites.
+	 *
+	 * @param string   $html         Original HTML.
+	 * @param callable $callback     Token replacement; each token includes its original byte offset.
+	 * @param bool     $preserve_pre Preserve pre blocks only for whitespace minification.
+	 * @return string|null Null means callers must preserve their original input.
+	 */
+	public static function html_tokens( $html, $callback, $preserve_pre = false ) {
+		$result = '';
+		$offset = 0;
+		$cursor = 0;
+		$depth  = 0;
+		$block  = [];
+		// Offset of a style or title opener inside svg or math that must be matched again as raw text; offsets only grow afterwards, so each marker fires once.
+		$raw_at = -1;
+		while ( true ) {
+			$matched = preg_match( $depth ? ( $offset !== $raw_at && in_array( $block['raw'], [ 'svg', 'math' ], true ) ? self::HTML_FOREIGN_TOKEN_PATTERN : self::HTML_OPAQUE_TOKEN_PATTERN ) : self::HTML_TOKEN_PATTERN, $html, $matches, PREG_OFFSET_CAPTURE, $offset );
+			if ( false === $matched ) {
+				return null;
+			}
+			if ( ! $matched ) {
+				break;
+			}
+			$token = [];
+			foreach ( $matches as $key => $value ) {
+				$token[ $key ] = $value[0];
+			}
+			$start  = $matches[0][1];
+			$offset = $start + strlen( $token[0] );
+			if ( ! empty( $token['bare'] ) ) {
+				$empty = self::html_self_closing( $token['bare_attrs'] );
+				if ( PREG_NO_ERROR !== preg_last_error() ) {
+					return null;
+				}
+				// An empty element consumes only its tag; otherwise match the same opener again as raw text, as before.
+				if ( ! $empty ) {
+					$raw_at = $start;
+					$offset = $start;
+				}
+				continue;
+			}
+			// A script end tag inside double-escaped data only returns to escaped data.
+			if ( ! empty( $token['raw'] ) && 'script' === strtolower( $token['raw'] ) && false !== strpos( $token['body'], '<!--' ) && false !== stripos( $token['body'], '<script' ) ) {
+				$body_start = $start + strlen( $token['raw_attrs'] ) + strlen( $token['raw'] ) + 2;
+				$ending     = self::_html_script_end( $html, $body_start, (bool) $depth );
+				if ( null === $ending ) {
+					return null;
+				}
+				list( $offset, $token['close'] ) = $ending;
+
+				$token['opaque'] = true;
+				$token[0]        = substr( $html, $start, $offset - $start );
+			}
+			$name = isset( $token['tag'] ) ? strtolower( $token['tag'] ) : '';
+			// A slash in an unquoted attribute value does not close a foreign element.
+			$self_closed = in_array( $name, [ 'svg', 'math' ], true ) && self::html_self_closing( $token['attrs'] );
+			if ( $depth ) {
+				if ( $name === $block['raw'] && ! $self_closed ) {
+					++$depth;
+				} elseif ( preg_match( '~\A</' . $block['raw'] . '(?=[\x09\x0a\x0c\x0d />])~i', $token[0] ) && '>' === substr( $token[0], -1 ) ) {
+					--$depth;
+				}
+				if ( $depth ) {
+					continue;
+				}
+				$block[0]       = substr( $html, $cursor, $offset - $cursor );
+				$block['close'] = $token[0];
+				$token          = $block;
+			} else {
+				$result .= substr( $html, $cursor, $start - $cursor );
+				$cursor  = $start;
+				if ( in_array( $name, [ 'template', 'svg', 'math' ], true ) || ( $preserve_pre && 'pre' === $name ) ) {
+					// Keep the whole block opaque while counting real same-name boundaries.
+					$block = [ 0 => $token[0], 'raw' => $name, 'close' => '' ];
+					if ( ! $self_closed ) {
+						$depth = 1;
+						continue;
+					}
+					$token = $block;
+				}
+			}
+			$token['offset'] = $cursor;
+			$result         .= $callback( $token );
+			$cursor          = $offset;
+		}
+		if ( $depth ) {
+			$block[0]        = substr( $html, $cursor );
+			$block['offset'] = $cursor;
+			return $result . $callback( $block );
+		}
+		return $result . substr( $html, $cursor );
+	}
+
+	/**
+	 * Find the real script end while honoring HTML's escaped-data transitions.
+	 *
+	 * @param string $html       Original HTML.
+	 * @param int    $offset     Start of the script body.
+	 * @param bool   $skip_cdata Whether the script is inside an opaque block.
+	 * @return array|null End offset and closing tag; null on a PCRE failure.
+	 */
+	private static function _html_script_end( $html, $offset, $skip_cdata ) {
+		$pattern = '~' . ( $skip_cdata ? '<!\[CDATA\[.*?(?:\]\]>|\z)|' : '' ) . '<!--|-->|</?script(?=[\x09\x0a\x0c\x0d />])~is';
+		$state   = 'data';
+		while ( true ) {
+			$found = preg_match( $pattern, $html, $matches, PREG_OFFSET_CAPTURE, $offset );
+			if ( false === $found ) {
+				return null;
+			}
+			if ( ! $found ) {
+				return [ strlen( $html ), '' ];
+			}
+			$marker = strtolower( $matches[0][0] );
+			$start  = $matches[0][1];
+			$offset = $start + strlen( $marker );
+			if ( '-->' === $marker ) {
+				$state = 'data';
+			} elseif ( '<!--' === $marker && 'data' === $state ) {
+				$state = 'escaped';
+			} elseif ( '<script' === $marker && 'escaped' === $state ) {
+				$state = 'double-escaped';
+			} elseif ( '</script' === $marker ) {
+				if ( 'double-escaped' === $state ) {
+					$state = 'escaped';
+					continue;
+				}
+				$found = preg_match( '~\G</script' . self::HTML_ATTR_PATTERN . '>~is', $html, $ending, 0, $start );
+				if ( false === $found ) {
+					return null;
+				}
+				return $found ? [ $start + strlen( $ending[0] ), $ending[0] ] : [ strlen( $html ), '' ];
+			}
+		}
+	}
+
+	/**
+	 * Whether a rewritten script body could end the script element or change its escaped-data state.
+	 *
+	 * @since 7.9.4
+	 *
+	 * @param string $before Original script body.
+	 * @param string $after  Rewritten script body.
+	 * @return bool True when the rewritten body must not be used.
+	 */
+	public static function script_body_unsafe( $before, $after ) {
+		if ( false !== stripos( $after, '</script' ) ) {
+			return true;
+		}
+		// Removing whitespace can create `<!--` or `<script` (`a < !--b`, `a < script > 0`), which together keep the element open past its end tag.
+		foreach ( [ '<!--', '<script' ] as $marker ) {
+			if ( substr_count( strtolower( $after ), $marker ) > substr_count( strtolower( $before ), $marker ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Distinguish a closing slash from a slash belonging to an unquoted value.
+	 *
+	 * @param string $attrs Raw attributes, excluding the final greater-than sign.
+	 * @return bool
+	 */
+	public static function html_self_closing( $attrs ) {
+		// Consume each attribute or separator once; reserve the final slash for the closing marker.
+		return 1 === preg_match( '~\A(?:[\x09\x0a\x0c\x0d ]++|/(?!\z)|[^\x09\x0a\x0c\x0d />=]++(?:[\x09\x0a\x0c\x0d ]*+=[\x09\x0a\x0c\x0d ]*+(?>"[^"]*"|\'[^\']*\'|(?!["\'])[^\x09\x0a\x0c\x0d >]*+))?+)*+/\z~', $attrs );
+	}
+
+	/**
+	 * Keep only the requested real elements for resource discovery.
+	 *
+	 * @param string $html Original HTML.
+	 * @param array  $tags Lowercase element names to retain.
+	 * @return string|null Masked HTML, or null on a PCRE failure.
+	 */
+	public static function html_mask( $html, $tags ) {
+		return self::html_tokens( $html, static function ( $token ) use ( $tags ) {
+			$name     = ! empty( $token['raw'] ) ? $token['raw'] : ( isset( $token['tag'] ) ? $token['tag'] : '' );
+			$complete = ! empty( $token['raw'] ) ? ! empty( $token['close'] ) : ! empty( $token['end'] );
+			return $complete && empty( $token['opaque'] ) && in_array( strtolower( $name ), $tags, true ) ? $token[0] : str_repeat( ' ', strlen( $token[0] ) );
+		} );
+	}
+
+	/**
+	 * Replace complete elements without touching identical text inside other tokens.
+	 *
+	 * @param string|array $search      Original elements, optionally followed by newlines.
+	 * @param string|array $replacement Replacements in matching order.
+	 * @param string       $html        Original HTML.
+	 * @param int          $limit       Maximum replacements, or -1 for all.
+	 * @return string
+	 */
+	public static function html_replace( $search, $replacement, $html, $limit = -1 ) {
+		$map = [];
+		foreach ( (array) $search as $key => $element ) {
+			$value = is_array( $replacement ) ? ( $replacement[ $key ] ?? '' ) : $replacement;
+			// Keep a separator so removing an element cannot assemble a new tag.
+			$map[ rtrim( $element, "\r\n" ) ] = '' === $value ? ' ' : $value;
+		}
+		$result = self::html_tokens( $html, static function ( $token ) use ( $map, &$limit ) {
+			if ( 0 === $limit || ! isset( $map[ $token[0] ] ) ) {
+				return $token[0];
+			}
+			--$limit;
+			return $map[ $token[0] ];
+		} );
+		return null === $result ? $html : $result;
+	}
 
 	/**
 	 * Cached list of extra internal domains.
@@ -21,6 +281,25 @@ class Utility extends Root {
 	 * @var array<int,string>|null
 	 */
 	private static $_internal_domains;
+
+	/**
+	 * Insert once before the last actual closing tag, skipping quoted and raw text.
+	 *
+	 * @param string $content Original markup.
+	 * @param string $tag     Closing tag to locate.
+	 * @param string $html    Markup to insert.
+	 * @return string
+	 */
+	public static function insert_before_last_tag( $content, $tag, $html ) {
+		$position = false;
+		$result   = self::html_tokens( $content, static function ( $token ) use ( $tag, &$position ) {
+			if ( 0 === strcasecmp( $token[0], $tag ) ) {
+				$position = $token['offset'];
+			}
+			return $token[0];
+		} );
+		return null === $result || false === $position ? $content : substr_replace( $content, $html, $position, 0 );
+	}
 
 	/**
 	 * Validate a list of regex rules by attempting to compile them.
@@ -124,6 +403,25 @@ class Utility extends Root {
 		}
 
 		return $page_type;
+	}
+
+	/**
+	 * Build the current request URL from WordPress request globals.
+	 *
+	 * @since 7.9.1
+	 *
+	 * @return string Current request URL.
+	 */
+	public static function request_url() {
+		global $wp;
+
+		$permalink_structure = get_option( 'permalink_structure' );
+		if ( ! empty( $permalink_structure ) ) {
+			return trailingslashit( home_url( $wp->request ) );
+		}
+
+		$qs_add = $wp->query_string ? '?' . (string) $wp->query_string : '';
+		return home_url( $wp->request ) . $qs_add;
 	}
 
 	/**
@@ -268,6 +566,9 @@ class Utility extends Root {
 	 * @return array<string,string> Attributes.
 	 */
 	public static function parse_attr( $str ) {
+		if ( preg_match( '/\A\s*<\w+((?:"[^"]*"|\'[^\']*\'|[^\'">])*)>/s', $str, $opening ) ) {
+			$str = $opening[1];
+		}
 		$attrs  = [];
 		$parsed = wp_kses_hair( $str, self::_kses_protocols() );
 		foreach ( $parsed as $name => $data ) {
@@ -285,36 +586,58 @@ class Utility extends Root {
 	}
 
 	/**
-	 * Remove an attribute from an HTML attribute string using wp_kses_hair.
+	 * Remove an HTML attribute without rebuilding its neighboring source bytes.
 	 *
 	 * @since 7.8
+	 * @since 7.9.2 Match raw attribute spans because wp_kses_hair() reconstructs them on WordPress 7.0+.
 	 *
-	 * @param string $attr_str  Raw attribute string (e.g. ' type="text/javascript" src="..."').
-	 * @param string $attr_name Attribute name to remove (e.g. 'type', 'async').
+	 * @param string      $attr_str       Raw attribute string or opening tag.
+	 * @param string      $attr_name      Attribute name to remove.
+	 * @param string|null $required_value Remove only this value when provided, ignoring case.
 	 * @return string Attribute string with the named attribute removed.
 	 */
-	public static function remove_attr( $attr_str, $attr_name ) {
-		$parsed = wp_kses_hair( $attr_str, self::_kses_protocols() );
-		if ( ! isset( $parsed[ $attr_name ] ) ) {
-			return $attr_str;
+	public static function remove_attr( $attr_str, $attr_name, $required_value = null ) {
+		$offset = 0;
+		$length = strlen( $attr_str );
+		if ( preg_match( '/\A<[a-zA-Z][a-zA-Z0-9:-]*/', $attr_str, $tag ) ) {
+			$offset = strlen( $tag[0] );
 		}
 
-		$whole = $parsed[ $attr_name ]['whole'];
+		while ( $offset < $length ) {
+			$gap_start = $offset;
+			// Consume one complete attribute; stop at malformed markup instead of scanning inside its quoted text.
+			if ( ! preg_match( '/\G([\x09\x0a\x0c\x0d ]*+)([^\x09\x0a\x0c\x0d "\'<>\/=]++)(?:[\x09\x0a\x0c\x0d ]*+=[\x09\x0a\x0c\x0d ]*+("[^"]*"|\'[^\']*\'|(?!["\'])[^\x09\x0a\x0c\x0d >]*+)|(?![\x09\x0a\x0c\x0d ]*=))/', $attr_str, $match, 0, $offset ) ) {
+				break;
+			}
+			$offset    += strlen( $match[0] );
+			$name_start = $gap_start + strlen( $match[1] );
+			$has_value  = isset( $match[3] );
+			$value      = $has_value ? $match[3] : '';
+			if ( '' !== $value && ( '"' === $value[0] || "'" === $value[0] ) ) {
+				$value = substr( $value, 1, -1 );
+			}
 
-		// For valueless attrs (e.g. async), use word boundary to avoid partial match (e.g. async-fallback)
-		if ( 'y' === $parsed[ $attr_name ]['vless'] ) {
-			return preg_replace( '# ' . preg_quote( $whole, '#' ) . '(?=\s|>|/|$)#i', '', $attr_str, 1 );
+			if ( 0 !== strcasecmp( $match[2], $attr_name ) || ( null !== $required_value && ( ! $has_value || 0 !== strcasecmp( $value, $required_value ) ) ) ) {
+				continue;
+			}
+
+			$remove_from = $gap_start;
+			$remove_end  = $offset;
+			if ( 0 === $gap_start ) {
+				while ( $remove_end < $length && false !== strpos( "\t\n\f\r ", $attr_str[ $remove_end ] ) ) {
+					++$remove_end;
+				}
+				// Attribute-only callers concatenate the leading whitespace after the tag name.
+				if ( $name_start > 0 && $remove_end < $length && '>' !== $attr_str[ $remove_end ] ) {
+					$remove_from = $name_start;
+				}
+			}
+			$attr_str = substr_replace( $attr_str, '', $remove_from, $remove_end - $remove_from );
+			$length   = strlen( $attr_str );
+			$offset   = $gap_start;
 		}
 
-		// For attrs with value (e.g. type="text/javascript"), straight replace is safe
-		$result = str_replace( ' ' . $whole, '', $attr_str );
-
-		// Handle edge case: attr at the very start of string (no leading space)
-		if ( $result === $attr_str && 0 === strpos( $attr_str, $whole ) ) {
-			$result = ltrim( substr( $attr_str, strlen( $whole ) ) );
-		}
-
-		return $result;
+		return $attr_str;
 	}
 
 	/**
@@ -502,7 +825,7 @@ class Utility extends Root {
 	 * @since 3.0
 	 *
 	 * @param string $url Full attachment URL.
-	 * @return string Relative upload path like `2018/08/file.jpg`.
+	 * @return string|false Relative upload path like `2018/08/file.jpg`, or false when the URL is not inside the upload folder or carries a traversal segment.
 	 */
 	public static function att_short_path( $url ) {
 		if ( ! defined( 'LITESPEED_UPLOAD_PATH' ) ) {
@@ -513,9 +836,19 @@ class Utility extends Root {
 			define( 'LITESPEED_UPLOAD_PATH', $upload_path );
 		}
 
-		$local_file = self::url2uri( $url );
+		$local_file = wp_normalize_path( self::url2uri( $url ) );
+		$prefix     = wp_normalize_path( LITESPEED_UPLOAD_PATH ) . '/';
 
-		$short_path = substr( $local_file, strlen( LITESPEED_UPLOAD_PATH ) + 1 );
+		if ( 0 !== strpos( $local_file, $prefix ) ) {
+			return false;
+		}
+
+		$short_path = substr( $local_file, strlen( $prefix ) );
+		foreach ( explode( '/', $short_path ) as $segment ) {
+			if ( '' === $segment || '.' === $segment || '..' === $segment ) {
+				return false;
+			}
+		}
 
 		return $short_path;
 	}
@@ -607,7 +940,7 @@ class Utility extends Root {
 	 * @since 1.3
 	 *
 	 * @param array|string $arr  Lines as array or newline-separated string.
-	 * @param string|null  $type Comma-separated transforms: uri,basename,drop_webp,relative,domain,noprotocol,trailingslash,string.
+	 * @param string|null  $type Comma-separated transforms: uri,basename,drop_webp,relative,domain,noprotocol,trailingslash,urlchars,string.
 	 * @return array|string Sanitized list or string.
 	 */
 	public static function sanitize_lines( $arr, $type = null ) {
@@ -624,7 +957,16 @@ class Utility extends Root {
 			$arr = explode( "\n", $arr );
 		}
 
-		$arr     = array_map( 'trim', $arr );
+		$arr = array_map( 'trim', $arr );
+		if ( in_array( 'urlchars', $types, true ) ) {
+			$arr = array_filter( $arr, static function ( $value ) {
+				// Comments are never localization needles; keep their author text.
+				if ( 0 === strpos( $value, '#' ) ) {
+					return ! preg_match( '/[\x00-\x1f\x7f]/', $value );
+				}
+				return ! preg_match( '/["\'<>\\\\`\x00-\x1f\x7f]|\s\S*\s/', $value );
+			} );
+		}
 		$changed = false;
 		if ( in_array( 'uri', $types, true ) ) {
 			$arr     = array_map( __CLASS__ . '::url2uri', $arr );
@@ -764,7 +1106,7 @@ class Utility extends Root {
 			define( 'LITESPEED_FRONTEND_HOST', (string) wp_parse_url( $home_host, PHP_URL_HOST ) );
 		}
 
-		if ( LITESPEED_FRONTEND_HOST === $host ) {
+		if ( LITESPEED_FRONTEND_HOST === $host || ( is_multisite() && wp_parse_url( home_url(), PHP_URL_HOST ) === $host ) ) {
 			return true;
 		}
 
@@ -780,14 +1122,14 @@ class Utility extends Root {
 	}
 
 	/**
-	 * Check if a URL is an internal existing file and return its real path and size.
+	 * Map an internal URL to its local file target and size.
 	 *
 	 * @since 1.2.2
 	 * @since 1.6.2 Moved here from optm.cls due to usage of media.cls
 	 *
 	 * @param string       $url              URL.
 	 * @param string|false $addition_postfix Optional postfix to append to path before checking.
-	 * @return array{0:string,1:int}|false [realpath, size] or false.
+	 * @return array{0:string,1:int}|false [local path, size] or false.
 	 */
 	public static function is_internal_file( $url, $addition_postfix = false ) {
 		if ( 'data:' === substr( $url, 0, 5 ) ) {
@@ -806,6 +1148,20 @@ class Utility extends Root {
 		if ( empty( $url_parsed['path'] ) ) {
 			return false;
 		}
+		// Resolve URL-encoded names and relative segments before checking filesystem containment.
+		$url_parsed['path'] = rawurldecode( $url_parsed['path'] );
+		if ( false !== strpos( $url_parsed['path'], "\0" ) ) {
+			return false;
+		}
+		$docroot       = isset( $_SERVER['DOCUMENT_ROOT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) ) : '';
+		$from_frontend = '' === $docroot;
+		if ( $from_frontend ) {
+			$docroot  = Router::frontend_path();
+			$homepath = wp_parse_url( home_url(), PHP_URL_PATH );
+			if ( $homepath && '/' !== $homepath && 0 === strpos( $url_parsed['path'], rtrim( $homepath, '/' ) . '/' ) ) {
+				$url_parsed['path'] = substr( $url_parsed['path'], strlen( rtrim( $homepath, '/' ) ) );
+			}
+		}
 
 		// Replace child blog path for assets (multisite).
 		if ( is_multisite() && defined( 'PATH_CURRENT_SITE' ) ) {
@@ -816,8 +1172,7 @@ class Utility extends Root {
 
 		// Parse file path.
 		if ( '/' === substr( $url_parsed['path'], 0, 1 ) ) {
-			$docroot = isset( $_SERVER['DOCUMENT_ROOT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) ) : '';
-			if ( defined( 'LITESPEED_WP_REALPATH' ) ) {
+			if ( ! $from_frontend && defined( 'LITESPEED_WP_REALPATH' ) ) {
 				$file_path_ori = $docroot . constant( 'LITESPEED_WP_REALPATH' ) . $url_parsed['path'];
 			} else {
 				$file_path_ori = $docroot . $url_parsed['path'];
@@ -831,12 +1186,32 @@ class Utility extends Root {
 			$file_path_ori .= '.' . $addition_postfix;
 		}
 
-		$file_path_ori = apply_filters( 'litespeed_realpath', $file_path_ori );
+		$mapped_path = apply_filters( 'litespeed_realpath', $file_path_ori );
+		if ( ! is_string( $mapped_path ) || false !== strpos( $mapped_path, "\0" ) ) {
+			return false;
+		}
+		// A server-owned mapping may explicitly relocate content outside DOCUMENT_ROOT, including under system cron.
+		$is_mapped     = $mapped_path !== $file_path_ori;
+		$file_path_ori = $mapped_path;
 
 		$file_path = realpath( $file_path_ori );
-		if ( ! is_file( $file_path ) ) {
+		if ( ! $file_path || ! is_file( $file_path ) ) {
 			Debug2::debug2( '[Util] file not exist: ' . $file_path_ori );
 			return false;
+		}
+		// Unmapped files must resolve inside a configured document, WordPress, content or upload root.
+		if ( ! $is_mapped ) {
+			$uploads = wp_get_upload_dir();
+			$inside  = false;
+			foreach ( [ $docroot, ABSPATH, WP_CONTENT_DIR, $uploads['basedir'] ] as $root ) {
+				if ( File::within( $file_path, $root ) ) {
+					$inside = true;
+					break;
+				}
+			}
+			if ( ! $inside ) {
+				return false;
+			}
 		}
 
 		return [ $file_path, (int) filesize( $file_path ) ];
@@ -866,10 +1241,17 @@ class Utility extends Root {
 	 *
 	 * @param string   $content  HTML content containing srcset.
 	 * @param callable $callback Callback that receives old URL and returns new URL or false.
+	 * @param string   $attribute Attribute containing responsive candidates.
 	 * @return string Modified content.
 	 */
-	public static function srcset_replace( $content, $callback ) {
-		preg_match_all( '# srcset=([\'"])(.+)\g{1}#iU', $content, $matches );
+	public static function srcset_replace( $content, $callback, $attribute = 'srcset' ) {
+		if ( 'srcset' === $attribute ) {
+			$pattern = '# srcset=([\'"])(.+)\g{1}#iU';
+		} else {
+			// Custom candidate attributes are processed on a single opening tag.
+			$pattern = '#\A<[a-z]+' . self::HTML_ATTR_PREFIX . '[' . self::HTML_WS . ']+' . preg_quote( $attribute, '#' ) . '[' . self::HTML_WS . ']*=[' . self::HTML_WS . ']*([\'"])(.*?)\g{1}#is';
+		}
+		preg_match_all( $pattern, $content, $matches );
 		$srcset_ori   = [];
 		$srcset_final = [];
 		if ( ! empty( $matches[2] ) ) {
@@ -899,7 +1281,7 @@ class Utility extends Root {
 				$urls_final = implode( ',', $urls_final );
 
 				$srcset_ori[]   = $matches[0][ $k ];
-				$srcset_final[] = str_replace( $urls_ori, $urls_final, $matches[0][ $k ] );
+				$srcset_final[] = substr_replace( $matches[0][ $k ], $urls_final, -strlen( $urls_ori ) - 1, strlen( $urls_ori ) );
 			}
 		}
 

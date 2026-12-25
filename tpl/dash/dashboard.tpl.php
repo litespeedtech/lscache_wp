@@ -21,7 +21,7 @@ $img_optm_summary        = Img_Optm::get_summary();
 $img_count               = Img_Optm::cls()->img_count();
 $img_finished_percentage = 0;
 if ( ! empty( $img_count['groups_all'] ) ) {
-	$img_finished_percentage = 100 - floor( $img_count['groups_new'] * 100 / $img_count['groups_all'] );
+	$img_finished_percentage = 100 - (int) floor( $img_count['groups_new'] * 100 / $img_count['groups_all'] );
 }
 if ( 100 === $img_finished_percentage && ! empty( $img_count['groups_new'] ) ) {
 	$img_finished_percentage = 99;
@@ -39,7 +39,12 @@ $ccss_count              = count( $this->load_queue( 'ccss' ) );
 $ucss_count              = count( $this->load_queue( 'ucss' ) );
 $placeholder_queue_count = count( $this->load_queue( 'lqip' ) );
 $vpi_queue_count         = count( $this->load_queue( 'vpi' ) );
-$can_page_load_time      = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITESPEED_SERVER_TYPE;
+// The FPO page exists only with LITESPEED_FPO (Admin_Display menu); its block follows it.
+$fpo_shown          = defined( 'LITESPEED_FPO' );
+$fpo_summary        = $fpo_shown ? FPO::get_summary() : [];
+$fpo_count          = $fpo_shown ? count( FPO::cls()->load_queue( 'fpo' ) ) : 0;
+$fpo_can_run        = $fpo_shown && FPO::cls()->can_run();
+$can_page_load_time = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITESPEED_SERVER_TYPE;
 
 ?>
 
@@ -206,6 +211,11 @@ $can_page_load_time      = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITE
 					'cdn'       => esc_html__( 'CDN Bandwidth', 'litespeed-cache' ),
 					'lqip'      => esc_html__( 'Low Quality Image Placeholder', 'litespeed-cache' ),
 				);
+				// Usage v4 only has optimization units and CDN, rendered by its own template.
+				if ( ! empty( $cloud_summary['usage.optm'] ) ) {
+					$cat_list = [];
+					require LSCWP_DIR . 'tpl/dash/usage_v4.tpl.php';
+				}
 
 				foreach ( $cat_list as $svc => $svc_title ) :
 					$finished_percentage = 0;
@@ -221,9 +231,9 @@ $can_page_load_time      = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITE
 
 					if ( ! empty( $cloud_summary[ 'usage.' . $svc ] ) ) {
 						$usage               = $cloud_summary[ 'usage.' . $svc ];
-						$finished_percentage = floor( $usage['used'] * 100 / $usage['quota'] );
 						$used                = (int) $usage['used'];
 						$quota               = (int) $usage['quota'];
+						$finished_percentage = $quota > 0 ? floor( $used * 100 / $quota ) : 0;
 						$pag_used            = ! empty( $usage['pag_used'] ) ? (int) $usage['pag_used'] : 0;
 						$pag_bal             = ! empty( $usage['pag_bal'] ) ? (int) $usage['pag_bal'] : 0;
 						$pag_total           = $pag_used + $pag_bal;
@@ -529,7 +539,7 @@ $can_page_load_time      = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITE
 										<div>
 											<div class="litespeed-dashboard-stats">
 												<a data-litespeed-onlyonce class="button button-primary"
-													<?php if ( ! empty( $img_count['groups_new'] ) || ! empty( $img_count[ 'groups.' . Img_Optm::STATUS_RAW ] ) ) : ?>
+													<?php if ( ! empty( $img_count['groups_new'] ) || ! empty( $img_count[ 'group.' . Img_Optm::STATUS_RAW ] ) ) : ?>
 														href="<?php echo esc_url( Utility::build_url( Router::ACTION_IMG_OPTM, Img_Optm::TYPE_NEW_REQ ) ); ?>"
 													<?php else : ?>
 														href="javascript:;" disabled
@@ -617,6 +627,53 @@ $can_page_load_time      = defined( 'LITESPEED_SERVER_TYPE' ) && 'NONE' !== LITE
 							<?php endforeach; ?>
 						</div>
 					</div>
+
+					<?php if ( $fpo_shown ) : ?>
+						<div class="postbox litespeed-postbox litespeed-postbox-fpo">
+							<div class="inside">
+								<h3 class="litespeed-title">
+									<?php esc_html_e( 'FPO', 'litespeed-cache' ); ?>&nbsp;
+									<span class="litespeed-label-warning litespeed-label-beta"><?php esc_html_e( 'Beta', 'litespeed-cache' ); ?></span>
+									<a href="<?php echo esc_url( admin_url( 'admin.php?page=litespeed-fpo' ) ); ?>" class="litespeed-title-right-icon"><?php esc_html_e( 'More', 'litespeed-cache' ); ?></a>
+								</h3>
+								<?php if ( ! empty( $fpo_summary['last_request_fpo'] ) ) : ?>
+									<p>
+										<?php
+										printf(
+											esc_html__( 'Last generated: %s', 'litespeed-cache' ),
+											'<code>' . esc_html( Utility::readable_time( $fpo_summary['last_request_fpo'] ) ) . '</code>'
+										);
+										?>
+									</p>
+									<p>
+										<?php
+										printf(
+											esc_html__( 'Time to execute previous request: %s', 'litespeed-cache' ),
+											'<code>' . esc_html( $fpo_summary['last_spent_fpo'] ?? 0 ) . 's</code>'
+										);
+										?>
+									</p>
+								<?php endif; ?>
+								<p>
+									<?php esc_html_e( 'Requests in queue', 'litespeed-cache' ); ?>: <code><?php echo ! empty( $fpo_count ) ? esc_html( $fpo_count ) : '-'; ?></code>
+									<a href="<?php echo ! empty( $fpo_count ) && $fpo_can_run ? esc_url( Utility::build_url( Router::ACTION_FPO, FPO::TYPE_GEN ) ) : 'javascript:;'; ?>"
+										class="button button-secondary button-small <?php echo empty( $fpo_count ) || ! $fpo_can_run ? 'disabled' : ''; ?>">
+										<?php esc_html_e( 'Force cron', 'litespeed-cache' ); ?>
+									</a>
+								</p>
+							</div>
+							<?php if ( ! empty( $cloud_summary['last_request.fpo'] ) ) : ?>
+								<div class="inside litespeed-postbox-footer litespeed-postbox-footer--compact">
+									<?php
+									printf(
+										esc_html__( 'Last requested: %s', 'litespeed-cache' ),
+										esc_html( Utility::readable_time( $cloud_summary['last_request.fpo'] ) )
+									);
+									?>
+								</div>
+							<?php endif; ?>
+						</div>
+					<?php endif; ?>
 
 					<div class="postbox litespeed-postbox litespeed-postbox-ccss">
 						<div class="inside">

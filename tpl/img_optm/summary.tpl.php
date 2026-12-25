@@ -13,7 +13,6 @@ namespace LiteSpeed;
 defined( 'WPINC' ) || exit;
 
 $closest_server = Cloud::get_summary( 'server.' . Cloud::SVC_IMG_OPTM );
-$usage_cloud    = Cloud::get_summary( 'usage.' . Cloud::SVC_IMG_OPTM );
 $allowance      = Cloud::cls()->allowance( Cloud::SVC_IMG_OPTM );
 
 $img_optm = Img_Optm::cls();
@@ -22,11 +21,12 @@ $wet_limit = $img_optm->wet_limit();
 $img_count = $img_optm->img_count();
 
 $optm_summary = Img_Optm::get_summary();
+$fpo_imgs     = (int) Img_Optm::get_summary( FPO::SUMMARY_FPO_IMGS );
 
 list($last_run, $is_running) = $img_optm->cron_running( false );
 $finished_percentage         = 0;
 if ( $img_count['groups_all'] ) {
-	$finished_percentage = 100 - floor( $img_count['groups_new'] * 100 / $img_count['groups_all'] );
+	$finished_percentage = 100 - (int) floor( $img_count['groups_new'] * 100 / $img_count['groups_all'] );
 }
 if ( 100 === $finished_percentage && $img_count['groups_new'] ) {
 	$finished_percentage = 99;
@@ -297,6 +297,11 @@ $imgoptm_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_IMG_OPTM .
 							<?php esc_html_e( 'Current image post id position', 'litespeed-cache' ); ?>: <?php echo ! empty( $optm_summary['next_post_id'] ) ? esc_html( $optm_summary['next_post_id'] ) : '-'; ?><br>
 							<?php esc_html_e( 'Maximum image post id', 'litespeed-cache' ); ?>: <?php echo esc_html( $img_count['max_id'] ); ?>
 						</p>
+						<?php if ( $this->conf( Base::O_FPO ) || $fpo_imgs > 0 ) : ?>
+						<p>
+							<?php esc_html_e( 'Images optimized by FPO', 'litespeed-cache' ); ?>: <code><?php echo esc_html( $fpo_imgs ); ?></code>
+						</p>
+						<?php endif; ?>
 					</div>
 				</div>
 			</div>

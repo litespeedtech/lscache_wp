@@ -90,6 +90,10 @@ $vpi_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_VPI );
 									if ( $v['is_mobile'] ) {
 										echo ' <span data-balloon-pos="up" aria-label="mobile">📱</span>';
 									}
+									$queue_wait = Cloud_Queue_Svc::try_later_label( $v );
+									if ( $queue_wait ) {
+										echo ' — <span class="litespeed-desc">' . esc_html( $queue_wait ) . '</span>';
+									}
 									echo '<br />';
 								}
 								?>

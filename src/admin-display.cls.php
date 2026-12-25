@@ -30,6 +30,13 @@ class Admin_Display extends Base {
 	const LOG_TAG = '👮‍♀️';
 
 	/**
+	 * Inline style of the Beta tag in the admin menu: the menu shows on every admin page, where litespeed.css is not loaded.
+	 *
+	 * @var string
+	 */
+	const MENU_BETA_STYLE = 'display:inline-block;margin-inline-start:4px;padding:0 5px;border-radius:3px;background:#f0ad4e;color:#fff;font-size:9px;font-weight:600;line-height:16px;vertical-align:middle;';
+
+	/**
 	 * Notice class (info/blue).
 	 *
 	 * @var string
@@ -175,7 +182,7 @@ class Admin_Display extends Base {
 	 * List of settings with filters and return type.
 	 *
 	 * @since 7.4
-	 * @deprecated 7.7 Use general conf fitlers.
+	 * @deprecated 7.7 Use general conf filters.
 	 *
 	 * @var array<string,array<string,mixed>>
 	 */
@@ -201,7 +208,7 @@ class Admin_Display extends Base {
 		],
 		// Page Optimization - Media.
 		self::O_MEDIA_ADD_MISSING_SIZES => [
-			'filter' => 'litespeed_media_ignore_remote_missing_sizes',
+			'filter' => 'litespeed_media_add_missing_sizes',
 			'type'   => 'boolean',
 		],
 		// Page Optimization - Media Exclude.
@@ -209,9 +216,6 @@ class Admin_Display extends Base {
 			'filter' => 'litespeed_media_lazy_img_excludes',
 		],
 		// Page Optimization - Tuning (JS).
-		self::O_OPTM_JS_DELAY_INC => [
-			'filter' => 'litespeed_optm_js_delay_inc',
-		],
 		self::O_OPTM_JS_EXC => [
 			'filter' => 'litespeed_optimize_js_excludes',
 		],
@@ -223,6 +227,9 @@ class Admin_Display extends Base {
 		],
 		self::O_OPTM_EXC => [
 			'filter' => 'litespeed_optm_uri_exc',
+		],
+		self::O_FPO_EXC => [
+			'filter' => 'litespeed_fpo_uri_exc',
 		],
 		// Page Optimization - Tuning (CSS).
 		self::O_OPTM_CSS_EXC => [
@@ -250,7 +257,7 @@ class Admin_Display extends Base {
 		$this->_pages = [
 			// Site-level pages
 			'litespeed'               => [ 'title' => __( 'Dashboard', 'litespeed-cache' ), 'tpl' => 'dash/entry.tpl.php' ],
-			'litespeed-optimax'       => [ 'title' => __( 'OptimaX', 'litespeed-cache' ), 'tpl' => 'optimax/entry.tpl.php', 'scope' => 'site' ],
+			'litespeed-fpo'           => [ 'title' => __( 'FPO', 'litespeed-cache' ), 'tpl' => 'fpo/entry.tpl.php', 'scope' => 'site' ],
 			'litespeed-presets'       => [ 'title' => __( 'Presets', 'litespeed-cache' ), 'tpl' => 'presets/entry.tpl.php', 'scope' => 'site' ],
 			'litespeed-general'       => [ 'title' => __( 'General', 'litespeed-cache' ), 'tpl' => 'general/entry.tpl.php' ],
 			'litespeed-cache'         => [ 'title' => __( 'Cache', 'litespeed-cache' ), 'tpl' => 'cache/entry.tpl.php' ],
@@ -337,6 +344,13 @@ class Admin_Display extends Base {
 				if ( $screen && in_array( $screen->id, [ 'toplevel_page_litespeed' ], true ) ) {
 					$classes .= ' litespeed-cache_page_litespeed';
 				}
+				// Stamp the dark/light override from the admin JS cookie so the first paint uses the right mode.
+				if ( ! empty( $_COOKIE['litespeed-dark-preference'] ) ) {
+					$pref = sanitize_key( wp_unslash( $_COOKIE['litespeed-dark-preference'] ) );
+					if ( 'dark' === $pref || 'light' === $pref ) {
+						$classes .= ' litespeed-' . $pref . 'mode';
+					}
+				}
 				return $classes;
 			} );
 		} );
@@ -371,16 +385,21 @@ class Admin_Display extends Base {
 		);
 
 		foreach ( $this->_pages as $slug => $meta ) {
-			if ( 'litespeed-optimax' === $slug && !defined( 'LITESPEED_OX' ) ) {
+			if ( 'litespeed-fpo' === $slug && !defined( 'LITESPEED_FPO' ) ) {
 				continue;
 			}
 			if ( ! empty( $meta['scope'] ) && $meta['scope'] !== $scope ) {
 				continue;
 			}
+			$menu_title = $meta['title'];
+			// FPO ships as Beta until v8.
+			if ( 'litespeed-fpo' === $slug ) {
+				$menu_title .= '<span style="' . esc_attr( self::MENU_BETA_STYLE ) . '">' . esc_html__( 'Beta', 'litespeed-cache' ) . '</span>';
+			}
 			$hook = add_submenu_page(
 				'litespeed',
 				$meta['title'],
-				$meta['title'],
+				$menu_title,
 				$capability,
 				$slug,
 				function () use ( $slug ) {
@@ -428,21 +447,13 @@ class Admin_Display extends Base {
 		$page = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 
 		if ( 'admin.php' === $pagenow && $page && ( 0 === strpos( $page, 'litespeed-' ) || 'litespeed' === $page ) ) {
-			if ( in_array( $page, [ 'litespeed-crawler', 'litespeed-cdn' ], true ) ) {
-				// Babel JS type correction
-				add_filter( 'script_loader_tag', [ $this, 'babel_type' ], 10, 3 );
-
-				wp_enqueue_script( Core::PLUGIN_NAME . '-lib-react', LSWCP_PLUGIN_URL . 'assets/js/react.min.js', [], Core::VER, false );
-				wp_enqueue_script( Core::PLUGIN_NAME . '-lib-babel', LSWCP_PLUGIN_URL . 'assets/js/babel.min.js', [], Core::VER, false );
-			}
-
 			// Crawler Cookie Simulation
 			if ( 'litespeed-crawler' === $page ) {
-				wp_enqueue_script( Core::PLUGIN_NAME . '-crawler', LSWCP_PLUGIN_URL . 'assets/js/component.crawler.js', [], Core::VER, false );
+				wp_enqueue_script( Core::PLUGIN_NAME . '-crawler', LSWCP_PLUGIN_URL . 'assets/js/component.crawler.js', [ 'jquery' ], Core::VER, false );
 
 				$localize_data['lang']                              = [];
 				$localize_data['lang']['cookie_name']               = __( 'Cookie Name', 'litespeed-cache' );
-				$localize_data['lang']['cookie_value']              = __( 'Cookie Values', 'litespeed-cache' );
+				$localize_data['lang']['cookie_values']             = __( 'Cookie Values', 'litespeed-cache' );
 				$localize_data['lang']['one_per_line']              = Doc::one_per_line( true );
 				$localize_data['lang']['remove_cookie_simulation']  = __( 'Remove cookie simulation', 'litespeed-cache' );
 				$localize_data['lang']['add_cookie_simulation_row'] = __( 'Add new cookie to simulate', 'litespeed-cache' );
@@ -461,7 +472,7 @@ class Admin_Display extends Base {
 				}
 				$cdn_url = 'https://cdn.' . substr( $home_url, 2 );
 
-				wp_enqueue_script( Core::PLUGIN_NAME . '-cdn', LSWCP_PLUGIN_URL . 'assets/js/component.cdn.js', [], Core::VER, false );
+				wp_enqueue_script( Core::PLUGIN_NAME . '-cdn', LSWCP_PLUGIN_URL . 'assets/js/component.cdn.js', [ 'jquery' ], Core::VER, false );
 				$localize_data['lang']                             = [];
 				$localize_data['lang']['cdn_mapping_url']          = Lang::title( self::CDN_MAPPING_URL );
 				$localize_data['lang']['cdn_mapping_inc_img']      = Lang::title( self::CDN_MAPPING_INC_IMG );
@@ -510,25 +521,6 @@ class Admin_Display extends Base {
 	 */
 	public function add_deactivation_html() {
 		require LSCWP_DIR . 'tpl/inc/modal.deactivation.php';
-	}
-
-	/**
-	 * Filter the script tag for specific handles to set Babel type.
-	 *
-	 * @since 3.6
-	 *
-	 * @param string $tag    The script tag.
-	 * @param string $handle Script handle.
-	 * @param string $src    Script source URL.
-	 * @return string The filtered script tag.
-	 */
-	public function babel_type( $tag, $handle, $src ) {
-		if ( Core::PLUGIN_NAME . '-crawler' !== $handle && Core::PLUGIN_NAME . '-cdn' !== $handle ) {
-			return $tag;
-		}
-
-		// phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript
-		return '<script src="' . Str::trim_quotes( $src ) . '" type="text/babel"></script>';
 	}
 
 	/**
@@ -708,7 +700,7 @@ class Admin_Display extends Base {
 					$msg = [ $msg ];
 				}
 				foreach ( $msg as $v ) {
-					$v = wp_strip_all_tags( $v );
+					$v = html_entity_decode( wp_strip_all_tags( $v ), ENT_QUOTES, 'UTF-8' );
 					if ( self::NOTICE_RED === $color ) {
 						\WP_CLI::error( $v, false );
 					} else {
@@ -761,6 +753,14 @@ class Admin_Display extends Base {
 
 		// If is in dev version, always check latest update
 		Cloud::cls()->check_dev_version();
+
+		// Computed per page load and echoed only (never stored), so fixing the mapping clears it immediately.
+		if ( ! $this->_is_network_admin && $this->conf( self::O_CDN ) ) {
+			$cdn_msg = CDN::invalid_mapping_msg( CDN::cls()->invalid_mapping_urls() );
+			if ( $cdn_msg ) {
+				self::note( $cdn_msg, true, true );
+			}
+		}
 
 		// One time msg
 		$messages       = self::get_option( self::DB_MSG, [] );
@@ -887,22 +887,6 @@ class Admin_Display extends Base {
 		} else {
 			self::debug( '❌ No pinned msg content hit' );
 		}
-	}
-
-	/**
-	 * Hooked to the in_widget_form action.
-	 * Appends LiteSpeed Cache settings to the widget edit settings screen.
-	 * This will append the esi on/off selector and ttl text.
-	 *
-	 * @since 1.1.0
-	 *
-	 * @param \WP_Widget $widget     The widget instance (passed by reference).
-	 * @param mixed      $return_val Return param (unused).
-	 * @param array      $instance   The widget instance's settings.
-	 * @return void
-	 */
-	public function show_widget_edit( $widget, $return_val, $instance ) {
-		require LSCWP_DIR . 'tpl/esi_widget_edit.php';
 	}
 
 	/**
@@ -1234,11 +1218,25 @@ class Admin_Display extends Base {
 	 * @return void
 	 */
 	protected function _check_overwritten( $id ) {
+		$id = '[]' === substr( $id, -2 ) ? substr( $id, 0, -2 ) : $id;
+
+		static $checked_ids = [];
+		if ( isset( $checked_ids[ $id ] ) ) {
+			return;
+		}
+		$checked_ids[ $id ] = true;
+
 		$const_val             = $this->const_overwritten( $id );
 		$primary_val           = $this->primary_overwritten( $id );
 		$deprecated_filter_val = $this->deprecated_filter_overwritten( $id );
 		$filter_val            = $this->filter_overwritten( $id );
 		$server_val            = $this->server_overwritten( $id );
+
+		// A setting FPO turns on shows its own note.
+		if ( ! is_network_admin() && FPO::forces( $id ) ) {
+			FPO::forced_note();
+			$filter_val = null;
+		}
 
 		if ( null === $const_val && null === $primary_val && null === $deprecated_filter_val && null === $filter_val && null === $server_val ) {
 			return;
@@ -1310,7 +1308,7 @@ class Admin_Display extends Base {
 				echo esc_html__( 'This value is overwritten by the filter.', 'litespeed-cache' );
 			}
 
-			echo ' ' . sprintf( esc_html__( 'Currently set to %s', 'litespeed-cache' ), '<code>' . esc_html( $val ) . '</code>' ) . '</div>';
+			echo ' ' . sprintf( esc_html__( 'Currently set to %s', 'litespeed-cache' ), '<code>' . esc_html( $this->_conf_secret( $id ) ? '********' : $val ) . '</code>' ) . '</div>';
 		} elseif ( 'textarea' === $type && null !== $deprecated_filter_val ) {
 			// Show warning for textarea.
 			// Textarea sizes.
@@ -1324,7 +1322,7 @@ class Admin_Display extends Base {
 			?>
 			<div class="litespeed-desc-wrapper">
 				<div class="litespeed-desc"><?php echo esc_html__( 'Value from filter applied', 'litespeed-cache' ); ?>:</div>
-				<textarea readonly rows="<?php echo (int) $rows; ?>" cols="<?php echo (int) $cols; ?>"><?php echo esc_textarea( $val ); ?></textarea>
+				<textarea readonly rows="<?php echo (int) $rows; ?>" cols="<?php echo (int) $cols; ?>"><?php echo esc_textarea( $this->_conf_secret( $id ) ? '********' : $val ); ?></textarea>
 			</div>
 			<?php
 		}
@@ -1410,7 +1408,7 @@ class Admin_Display extends Base {
 
 		foreach ( $val as $v ) {
 			if ( ! Utility::syntax_checker( $v ) ) {
-				echo '<br /><span class="litespeed-warning"> ❌ ' . esc_html__( 'Invalid rewrite rule', 'litespeed-cache' ) . ': <code>' . wp_kses_post( $v ) . '</code></span>';
+				echo '<br /><span class="litespeed-warning"> ❌ ' . esc_html__( 'Invalid rewrite rule', 'litespeed-cache' ) . ': <code>' . esc_html( $v ) . '</code></span>';
 			}
 		}
 	}

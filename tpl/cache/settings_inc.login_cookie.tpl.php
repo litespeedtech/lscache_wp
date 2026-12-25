@@ -13,6 +13,8 @@ namespace LiteSpeed;
 defined( 'WPINC' ) || exit;
 ?>
 
+<?php // Login Cookie is installation-wide on multisite: only those allowed to change it see it; Vary Cookies below stays for everyone. ?>
+<?php if ( $this->cls( 'Conf' )->can_update_shared( Base::O_CACHE_LOGIN_COOKIE, $this->_is_network_admin ) ) : ?>
 <tr>
 	<th scope="row">
 		<?php $option_id = Base::O_CACHE_LOGIN_COOKIE; ?>
@@ -89,6 +91,7 @@ defined( 'WPINC' ) || exit;
 		?>
 	</td>
 </tr>
+<?php endif; ?>
 
 <tr>
 	<th scope="row">

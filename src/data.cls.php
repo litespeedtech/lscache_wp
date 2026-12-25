@@ -26,10 +26,12 @@ class Data extends Root {
 	 */
 	private $_db_updater = [
 		'5.3-a5'    => [ 'litespeed_update_5_3' ],
-		'7.0-b26'   => [ 'litespeed_update_7' ],
 		'7.0.1-b1'  => [ 'litespeed_update_7_0_1' ],
 		'7.7-b28'   => [ 'litespeed_update_7_7' ],
 		'7.9-b5'    => [ 'litespeed_update_7_9' ],
+		'7.9.2-b60' => [ 'litespeed_update_7_9_2' ],
+		'7.9.4-b15' => [ 'litespeed_update_7_9_4' ],
+		'7.9.5-b1'  => [ 'litespeed_update_7_9_5' ],
 	];
 
 	/**
@@ -51,7 +53,8 @@ class Data extends Root {
 		'js'      => 2,
 		'ccss'    => 3,
 		'ucss'    => 4,
-		'optimax' => 5,
+		'fpo'     => 7,
+		'fpo_src' => 8,
 	];
 
 	/** Table: image optimization working queue. */
@@ -66,6 +69,15 @@ class Data extends Root {
 	const TB_URL = 'litespeed_url';
 	/** Table: URL → generated file mapping. */
 	const TB_URL_FILE = 'litespeed_url_file';
+
+	/** URL tags of this many bytes or more are stored as a hash key; equals the `url`(191) unique index prefix in data_structure/url.sql. */
+	const URL_KEY_RAW_LIMIT = 191;
+	/** Prefix of a hashed URL key. */
+	const URL_KEY_HASH_PREFIX = 'sha256:';
+	/** Width of the `url` column (varchar(500) in data_structure/url.sql). */
+	const URL_COLUMN_CHARS = 500;
+	/** Rows converted per batch by the v7.9.5 URL key upgrade. */
+	const URL_KEY_UPGRADE_BATCH = 200;
 
 	/**
 	 * Constructor.
@@ -144,9 +156,14 @@ class Data extends Root {
 		// Update related files.
 		$this->cls( 'Activation' )->update_files();
 
-		// Update version to latest.
-		Conf::delete_option( Base::_VER );
-		Conf::add_option( Base::_VER, Core::VER );
+		if ( ! Purge::queue_upgrade_invalidation() ) {
+			return;
+		}
+
+		// Update version to latest only after the page-cache purge is durable.
+		if ( ! Conf::update_option( Base::_VER, Core::VER ) ) {
+			return;
+		}
 
 		self::debug( 'Updated version to ' . Core::VER );
 
@@ -167,11 +184,11 @@ class Data extends Root {
 	 * @access public
 	 *
 	 * @param string $ver Currently stored version string.
-	 * @return void
+	 * @return bool Whether the upgrade completed.
 	 */
 	public function conf_site_upgrade( $ver ) {
 		if ( $this->_get_upgrade_lock() ) {
-			return;
+			return false;
 		}
 
 		$this->_set_upgrade_lock( true );
@@ -189,9 +206,15 @@ class Data extends Root {
 
 		// Reload options.
 		$this->cls( 'Conf' )->load_site_options();
+		$this->cls( 'Activation' )->update_files();
 
-		Conf::delete_site_option( Base::_VER );
-		Conf::add_site_option( Base::_VER, Core::VER );
+		if ( ! Purge::queue_upgrade_invalidation() ) {
+			return false;
+		}
+
+		if ( ! Conf::update_site_option( Base::_VER, Core::VER ) ) {
+			return false;
+		}
 
 		self::debug( 'Updated site_version to ' . Core::VER );
 
@@ -201,6 +224,8 @@ class Data extends Root {
 			define( 'LSWCP_EMPTYCACHE', true );
 		}
 		Purge::purge_all();
+
+		return true;
 	}
 
 	/**
@@ -236,7 +261,7 @@ class Data extends Root {
 		Admin_Display::info(
 			sprintf(
 				/* translators: %s: time string */
-				__( 'The database has been upgrading in the background since %s. This message will disappear once upgrade is complete.', 'litespeed-cache' ),
+				__( 'A database upgrade started %s has not completed yet. If it does not finish, it will be retried automatically within an hour of that start.', 'litespeed-cache' ),
 				'<code>' . Utility::readable_time( $is_upgrading ) . '</code>'
 			) . ' [LiteSpeed]',
 			true
@@ -423,7 +448,7 @@ class Data extends Root {
 	 * @since 4.0
 	 * @access public
 	 *
-	 * @param string $file_type One of 'css','js','ccss','ucss','optimax'.
+	 * @param string $file_type One of 'css','js','ccss','ucss','fpo'.
 	 * @return void
 	 */
 	public function url_file_clean( $file_type ) {
@@ -454,6 +479,43 @@ class Data extends Root {
 	}
 
 	/**
+	 * Lookup key of a URL tag in the `url` table.
+	 *
+	 * Tags shorter than the unique index prefix are stored as-is; longer ones as a SHA-256 key, so the unique index and the lookup always compare the same full value.
+	 *
+	 * @since 7.9.5
+	 * @access public
+	 *
+	 * @param string $url URL tag.
+	 * @return string The tag itself, or 'sha256:' followed by its hex SHA-256 digest.
+	 */
+	public static function url_key( $url ) {
+		$url = (string) $url;
+		if ( strlen( $url ) < self::URL_KEY_RAW_LIMIT ) {
+			return $url;
+		}
+
+		return self::URL_KEY_HASH_PREFIX . hash( 'sha256', $url );
+	}
+
+	/**
+	 * Resolve the `url` row id of a lookup key.
+	 *
+	 * @since 7.9.5
+	 * @access private
+	 *
+	 * @param string $url_key Key from url_key().
+	 * @return int Row id, or 0 when absent.
+	 */
+	private function _url_id( $url_key ) {
+		global $wpdb;
+
+		$tb_url = $this->tb( 'url' );
+		$q      = "SELECT id FROM `$tb_url` WHERE url=%s";
+		return (int) $wpdb->get_var( $wpdb->prepare( $q, $url_key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	/**
 	 * Persist (or rotate) the mapping from URL+vary to a generated file.
 	 *
 	 * @since 4.0
@@ -461,7 +523,7 @@ class Data extends Root {
 	 *
 	 * @param string $request_url  Full request URL.
 	 * @param string $vary         Vary string (may be long; will be md5 if >32).
-	 * @param string $file_type    One of 'css','js','ccss','ucss','optimax'.
+	 * @param string $file_type    One of 'css','js','ccss','ucss','fpo'.
 	 * @param string $filecon_md5  MD5 of the generated file content.
 	 * @param string $path         Base path where files live.
 	 * @param bool   $mobile       Whether mapping is for mobile.
@@ -484,15 +546,18 @@ class Data extends Root {
 		$tb_url      = $this->tb( 'url' );
 		$tb_url_file = $this->tb( 'url_file' );
 
-		// Ensure URL row exists.
-		$q       = "SELECT * FROM `$tb_url` WHERE url=%s";
-		$url_row = $wpdb->get_row( $wpdb->prepare( $q, $request_url ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
-		if ( ! $url_row ) {
-			$q = "INSERT INTO `$tb_url` SET url=%s";
-			$wpdb->query( $wpdb->prepare( $q, $request_url ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
-			$url_id = (int) $wpdb->insert_id;
-		} else {
-			$url_id = (int) $url_row['id'];
+		// Ensure URL row exists; a concurrent first save of the same key turns the insert into a no-op, so the id is always resolved through the key again.
+		$url_key = self::url_key( $request_url );
+		$url_id  = $this->_url_id( $url_key );
+		if ( ! $url_id ) {
+			$q = "INSERT INTO `$tb_url` SET url=%s ON DUPLICATE KEY UPDATE id = id";
+			$wpdb->query( $wpdb->prepare( $q, $url_key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
+			$insert_error = $wpdb->last_error;
+			$url_id       = $this->_url_id( $url_key );
+			if ( ! $url_id ) {
+				self::debugErr( 'Failed to resolve url row, mapping not saved: ' . $request_url . ' ' . $insert_error );
+				return;
+			}
 		}
 
 		// Active mapping (not expired).
@@ -529,20 +594,27 @@ class Data extends Root {
 			$expired = time() + ( 86400 * apply_filters( 'litespeed_url_file_expired_days', 20 ) );
 			$wpdb->query( $wpdb->prepare( $q, [ $expired, (int) $file_row['id'] ] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 
+			// FPO cleans its own rows: a manifest lists each build's assets.
+			if ( 0 === strpos( $file_type, 'fpo' ) ) {
+				FPO_Pages::cls()->clean_expired( $url_id );
+				return;
+			}
+			$fpo_types = (int) $this->_url_file_types['fpo'] . ',' . (int) $this->_url_file_types['fpo_src'];
+
 			// Delete already-expired files for this URL.
-			$q    = "SELECT * FROM `$tb_url_file` WHERE url_id = %d AND expired BETWEEN 1 AND %d";
+			$q    = "SELECT * FROM `$tb_url_file` WHERE url_id = %d AND type NOT IN ($fpo_types) AND expired BETWEEN 1 AND %d";
 			$q    = $wpdb->prepare( $q, [ $url_id, time() ] ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 			$list = $wpdb->get_results( $q, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 			if ( $list ) {
 				foreach ( $list as $v ) {
-					$ext         = 'optimax' === $file_type ? 'html' : ( 'js' === $file_type ? 'js' : 'css' );
+					$ext         = 'fpo' === $file_type ? 'html' : ( 'js' === $file_type ? 'js' : 'css' );
 					$file_to_del = trailingslashit( $path ) . $v['filename'] . '.' . $ext;
 					if ( file_exists( $file_to_del ) ) {
 						self::debug( 'Delete expired unused file: ' . $file_to_del );
 						wp_delete_file( $file_to_del );
 					}
 				}
-				$q = "DELETE FROM `$tb_url_file` WHERE url_id = %d AND expired BETWEEN 1 AND %d";
+				$q = "DELETE FROM `$tb_url_file` WHERE url_id = %d AND type NOT IN ($fpo_types) AND expired BETWEEN 1 AND %d";
 				$wpdb->query( $wpdb->prepare( $q, [ $url_id, time() ] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 			}
 		}
@@ -556,7 +628,7 @@ class Data extends Root {
 	 *
 	 * @param string $request_url Full request URL or tag.
 	 * @param string $vary        Vary string (may be md5 if previously stored).
-	 * @param string $file_type   One of 'css','js','ccss','ucss','optimax'.
+	 * @param string $file_type   One of 'css','js','ccss','ucss','fpo'.
 	 * @return string|false Filename md5 (without extension) or false if none.
 	 */
 	public function load_url_file( $request_url, $vary, $file_type ) {
@@ -573,14 +645,11 @@ class Data extends Root {
 
 		self::debug2( 'load url file: ' . $request_url );
 
-		$tb_url  = $this->tb( 'url' );
-		$q       = "SELECT * FROM `$tb_url` WHERE url=%s";
-		$url_row = $wpdb->get_row( $wpdb->prepare( $q, $request_url ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
-		if ( ! $url_row ) {
+		$url_id = $this->_url_id( self::url_key( $request_url ) );
+		if ( ! $url_id ) {
 			return false;
 		}
 
-		$url_id      = (int) $url_row['id'];
 		$tb_url_file = $this->tb( 'url_file' );
 		$q           = "SELECT * FROM `$tb_url_file` WHERE url_id=%d AND vary=%s AND type=%d AND expired=0";
 		$file_row    = $wpdb->get_row( $wpdb->prepare( $q, [ $url_id, $vary, $type ] ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
@@ -606,26 +675,34 @@ class Data extends Root {
 		$tb_url = $this->tb( 'url' );
 
 		self::debug( 'Try to mark as expired: ' . $request_url );
-		$q       = "SELECT * FROM `$tb_url` WHERE url=%s";
-		$url_row = $wpdb->get_row( $wpdb->prepare( $q, $request_url ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
-		if ( ! $url_row ) {
+		$request_url = (string) $request_url;
+		$url_key     = self::url_key( $request_url );
+		$url_id      = $this->_url_id( $url_key );
+		if ( ! $url_id ) {
 			return [];
 		}
 
-		self::debug( 'Mark url_id=' . $url_row['id'] . ' as expired' );
+		self::debug( 'Mark url_id=' . $url_id . ' as expired' );
 
 		$tb_url_file = $this->tb( 'url_file' );
 
 		$existing_url_files = [];
 		if ( $auto_q ) {
 			$q                  = "SELECT a.*, b.url FROM `$tb_url_file` a LEFT JOIN `$tb_url` b ON b.id=a.url_id WHERE a.url_id=%d AND a.type=%d AND a.expired=0";
-			$q                  = $wpdb->prepare( $q, [ (int) $url_row['id'], $this->_url_file_types['ucss'] ] ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+			$q                  = $wpdb->prepare( $q, [ $url_id, $this->_url_file_types['ucss'] ] ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 			$existing_url_files = $wpdb->get_results( $q, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
+
+			// A hashed key holds no URL, so the re-queue address is the URL the caller passed; a raw key keeps the stored spelling.
+			if ( $existing_url_files && $url_key !== $request_url ) {
+				foreach ( $existing_url_files as $k => $row ) {
+					$existing_url_files[ $k ]['url'] = $request_url;
+				}
+			}
 		}
 
 		$q       = "UPDATE `$tb_url_file` SET expired=%d WHERE url_id=%d AND type=%d AND expired=0";
 		$expired = time() + 86400 * apply_filters( 'litespeed_url_file_expired_days', 20 );
-		$wpdb->query( $wpdb->prepare( $q, [ $expired, (int) $url_row['id'], $this->_url_file_types['ucss'] ] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
+		$wpdb->query( $wpdb->prepare( $q, [ $expired, $url_id, $this->_url_file_types['ucss'] ] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.PreparedSQL.NotPrepared
 
 		return $existing_url_files;
 	}

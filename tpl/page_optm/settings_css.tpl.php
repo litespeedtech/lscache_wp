@@ -145,6 +145,10 @@ $ccss_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_CCSS );
 									if ( ! empty( $queue_val['is_webp'] ) ) {
 										echo ' ' . wp_kses_post( $next_gen );
 									}
+									$queue_wait = Cloud_Queue_Svc::try_later_label( $queue_val );
+									if ( $queue_wait ) {
+										echo ' — <span class="litespeed-desc">' . esc_html( $queue_wait ) . '</span>';
+									}
 									echo '<br />';
 								endforeach;
 								?>
@@ -282,6 +286,10 @@ $ccss_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_CCSS );
 									if ( ! empty( $queue_val['is_webp'] ) ) {
 										echo ' ' . wp_kses_post( $next_gen );
 									}
+									$queue_wait = Cloud_Queue_Svc::try_later_label( $queue_val );
+									if ( $queue_wait ) {
+										echo ' — <span class="litespeed-desc">' . esc_html( $queue_wait ) . '</span>';
+									}
 									echo '<br />';
 								endforeach;
 								?>
@@ -312,19 +320,6 @@ $ccss_service_hot = $this->cls( 'Cloud' )->service_hot( Cloud::SVC_CCSS );
 				<?php $this->build_switch( $option_id ); ?>
 				<div class="litespeed-desc">
 					<?php esc_html_e( 'Disable this option to generate CCSS per Post Type instead of per page. This can save significant CCSS quota, however it may result in incorrect CSS styling if your site uses a page builder.', 'litespeed-cache' ); ?>
-				</div>
-			</td>
-		</tr>
-
-		<tr>
-			<th class="litespeed-padding-left">
-				<?php $option_id = Base::O_OPTM_CSS_ASYNC_INLINE; ?>
-				<?php $this->title( $option_id ); ?>
-			</th>
-			<td>
-				<?php $this->build_switch( $option_id ); ?>
-				<div class="litespeed-desc">
-					<?php esc_html_e( 'This will inline the asynchronous CSS library to avoid render blocking.', 'litespeed-cache' ); ?>
 				</div>
 			</td>
 		</tr>

@@ -89,7 +89,7 @@ class UCSS extends Cloud_Queue_Svc {
 	/**
 	 * Persist the generated UCSS to disk. Empty payload is treated as a
 	 * generation error (matches pre-refactor UCSS behavior at
-	 * commit b88b7e53): drop the queue item rather than persist a blank.
+	 * commit b88b7e53): drop the unusable queue item rather than persist a blank.
 	 *
 	 * @param string $data    UCSS content.
 	 * @param string $queue_k Queue key.
@@ -100,8 +100,7 @@ class UCSS extends Cloud_Queue_Svc {
 		if ( empty( $data ) ) {
 			return false;
 		}
-		$this->_save_css_con( 'ucss', $data, $v['url_tag'], $v['vary'], $queue_k, ! empty( $v['is_mobile'] ), ! empty( $v['is_webp'] ) );
-		return true;
+		return $this->_save_css_con( 'ucss', $data, $v['url_tag'], $v['vary'], $queue_k, ! empty( $v['is_mobile'] ), ! empty( $v['is_webp'] ) );
 	}
 
 	/**
@@ -125,6 +124,18 @@ class UCSS extends Cloud_Queue_Svc {
 	}
 
 	/**
+	 * The UCSS URI Excludes entry a request URL hits: load() reads no UCSS for it, and FPO writes none under its key.
+	 *
+	 * @since 7.9.5
+	 * @param string $request_url The request URL.
+	 * @return string|false The entry hit, or false.
+	 */
+	public function excluded( $request_url ) {
+		$ucss_exc = apply_filters( 'litespeed_ucss_exc', $this->conf( self::O_OPTM_UCSS_EXC ) );
+		return $ucss_exc ? Utility::str_hit_array( $request_url, $ucss_exc ) : false;
+	}
+
+	/**
 	 * Get UCSS path
 	 *
 	 * @since  4.0
@@ -135,8 +146,7 @@ class UCSS extends Cloud_Queue_Svc {
 	 */
 	public function load( $request_url, $dry_run = false ) {
 		// Check UCSS URI excludes
-		$ucss_exc = apply_filters( 'litespeed_ucss_exc', $this->conf( self::O_OPTM_UCSS_EXC ) );
-		$hit      = $ucss_exc ? Utility::str_hit_array( $request_url, $ucss_exc ) : false;
+		$hit = $this->excluded( $request_url );
 		if ( $hit ) {
 			self::debug( 'UCSS bypassed due to UCSS URI Exclude setting: ' . $hit );
 			Core::comment( 'QUIC.cloud UCSS bypassed by setting' );
@@ -154,9 +164,9 @@ class UCSS extends Cloud_Queue_Svc {
 
 			if ( file_exists( $static_file ) ) {
 				self::debug2( 'existing ucss ' . $static_file );
-				// Check if is error comment inside only
+				// No CSS outside comments: QUIC.cloud answered with an error, or the file is blank.
 				$tmp = File::read( $static_file );
-				if ( '/*' === substr( $tmp, 0, 2 ) && '*/' === substr( trim( $tmp ), -2 ) ) {
+				if ( ! File::css_has_rules( $tmp ) ) {
 					self::debug2( 'existing ucss is error only: ' . $tmp );
 					Core::comment( 'QUIC.cloud UCSS bypassed due to generation error ❌ ' . $filepath_prefix . $filename . '.css' );
 					return false;
@@ -181,13 +191,8 @@ class UCSS extends Cloud_Queue_Svc {
 		// Store it for cron
 		$this->_queue = $this->load_queue( 'ucss' );
 
-		if ( count( $this->_queue ) > $this->_max_queue_size() ) {
-			self::debug( 'UCSS Queue is full - ' . $this->_max_queue_size() );
-			return false;
-		}
-
-		$queue_k                  = ( strlen( $vary ) > 32 ? md5( $vary ) : $vary ) . ' ' . $url_tag;
-		$this->_queue[ $queue_k ] = [
+		$queue_k = ( strlen( $vary ) > 32 ? md5( $vary ) : $vary ) . ' ' . $url_tag;
+		$item    = [
 			'url'        => apply_filters( 'litespeed_ucss_url', $request_url ),
 			'user_agent' => substr( $ua, 0, 200 ),
 			'is_mobile'  => $this->_separate_mobile(),
@@ -196,6 +201,9 @@ class UCSS extends Cloud_Queue_Svc {
 			'vary'       => $vary,
 			'url_tag'    => $url_tag,
 		]; // Current UA will be used to request
+		if ( ! $this->_enqueue( $queue_k, $item, $request_url ) ) {
+			return false;
+		}
 		$this->save_queue( 'ucss', $this->_queue );
 		self::debug( 'Added queue_ucss [url_tag] ' . $url_tag . ' [UA] ' . $ua . ' [vary] ' . $vary . ' [uid] ' . $uid );
 
@@ -222,16 +230,11 @@ class UCSS extends Cloud_Queue_Svc {
 	 * @since  5.3
 	 *
 	 * @param array $url_files Array of URL file data.
-	 * @return false|void False if queue is full.
+	 * @return void
 	 */
 	public function add_to_q( $url_files ) {
 		// Store it for cron
 		$this->_queue = $this->load_queue( 'ucss' );
-
-		if ( count( $this->_queue ) > $this->_max_queue_size() ) {
-			self::debug( 'UCSS Queue is full - ' . $this->_max_queue_size() );
-			return false;
-		}
 
 		$ua = $this->_get_ua();
 		foreach ( $url_files as $url_file ) {
@@ -241,8 +244,8 @@ class UCSS extends Cloud_Queue_Svc {
 			$is_webp     = $url_file['webp'];
 			$url_tag     = self::get_url_tag( $request_url );
 
-			$queue_k                  = ( strlen( $vary ) > 32 ? md5( $vary ) : $vary ) . ' ' . $url_tag;
-			$this->_queue[ $queue_k ] = [
+			$queue_k = ( strlen( $vary ) > 32 ? md5( $vary ) : $vary ) . ' ' . $url_tag;
+			$item    = [
 				'url'        => apply_filters( 'litespeed_ucss_url', $request_url ),
 				'user_agent' => substr( $ua, 0, 200 ),
 				'is_mobile'  => $is_mobile,
@@ -251,6 +254,9 @@ class UCSS extends Cloud_Queue_Svc {
 				'vary'       => $vary,
 				'url_tag'    => $url_tag,
 			]; // Current UA will be used to request
+			if ( ! $this->_enqueue( $queue_k, $item, $request_url ) ) {
+				continue;
+			}
 
 			self::debug( 'Added queue_ucss [url_tag] ' . $url_tag . ' [UA] ' . $ua . ' [vary] ' . $vary . ' [uid] false' );
 		}

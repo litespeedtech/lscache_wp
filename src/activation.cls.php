@@ -29,6 +29,9 @@ class Activation extends Base {
 
 	const NETWORK_TRANSIENT_COUNT = 'lscwp_network_count';
 
+	// The wp-config.php opening tag, optionally after leading whitespace, in any case.
+	const WP_CONFIG_OPEN_TAG = '/\A(\s*)<\?php(?=\s)/i';
+
 	// Flag file under LITESPEED_STATIC_DIR; once present, the deactivation survey modal is suppressed on future deactivations.
 	const SURVEY_DONE_FLAG = '.survey_done';
 
@@ -58,8 +61,9 @@ class Activation extends Base {
 	 *
 	 * @since 1.0.0
 	 * @access public
+	 * @param bool $network_wide Whether WordPress is activating the plugin for the whole network.
 	 */
-	public static function register_activation() {
+	public static function register_activation( $network_wide = false ) {
 		$count = 0;
 		! defined( 'LSCWP_LOG_TAG' ) && define( 'LSCWP_LOG_TAG', 'Activate_' . get_current_blog_id() );
 
@@ -82,6 +86,10 @@ class Activation extends Base {
 				}
 			}
 		}
+		// WordPress marks the plugin network-active only after this hook returns.
+		if ( $network_wide && is_multisite() ) {
+			Conf::$_network_activating = true;
+		}
 		self::cls()->update_files();
 
 		if ( defined( 'LSCWP_REF' ) && 'whm' === LSCWP_REF ) {
@@ -100,13 +108,16 @@ class Activation extends Base {
 	 */
 	public static function uninstall_litespeed_cache() {
 		Task::destroy();
+		// Cloud requests persist bookkeeping files and options; remove them with the rest of the installation data.
+		// Limit this best-effort notification to a five-second HTTP timeout so cleanup can proceed promptly.
+		Cloud::version_check( 'uninstall', 5 );
 
 		if ( is_multisite() ) {
 			// Save main site id
 			$current_blog = get_current_blog_id();
 
 			// get all sites
-			$sub_sites = get_sites();
+			$sub_sites = get_sites( [ 'number' => 0 ] );
 
 			// clear foreach site
 			foreach ( $sub_sites as $sub_site ) {
@@ -137,8 +148,17 @@ class Activation extends Base {
 		if ( file_exists( LITESPEED_STATIC_DIR ) ) {
 			File::rrmdir( LITESPEED_STATIC_DIR );
 		}
+		if ( is_dir( Preset::BACKUP_DIR ) ) {
+			File::rrmdir( Preset::BACKUP_DIR );
+		}
+		if ( is_multisite() ) {
+			global $wpdb;
+			// Network settings share sitemeta; uninstall removes the plugin from the installation.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->query( $wpdb->prepare( "DELETE FROM `$wpdb->sitemeta` WHERE meta_key LIKE %s", $wpdb->esc_like( 'litespeed.' ) . '%' ) );
+		}
 
-		Cloud::version_check( 'uninstall' );
+		self::del_conf_data_file();
 	}
 
 	/**
@@ -165,6 +185,7 @@ class Activation extends Base {
 	 * @return array The array of blog ids.
 	 */
 	public static function get_network_ids( $args = [] ) {
+		$args          += [ 'number' => 0 ];
 		$args['fields'] = 'ids';
 		$blogs          = get_sites( $args );
 
@@ -295,7 +316,7 @@ class Activation extends Base {
 			Admin_Display::error( $ex->getMessage() );
 		}
 
-		/* 5) .litespeed_conf.dat; */
+		/* 5) .litespeed_conf.php; */
 
 		self::del_conf_data_file();
 
@@ -313,7 +334,7 @@ class Activation extends Base {
 	 *      2) adv-cache.php;
 	 *      3) object-cache.php;
 	 *      4) .htaccess;
-	 *      5) .litespeed_conf.dat;
+	 *      5) .litespeed_conf.php;
 	 *
 	 * @since 3.0
 	 * @access public
@@ -323,6 +344,7 @@ class Activation extends Base {
 
 		// Update cache setting `_CACHE`
 		$this->cls( 'Conf' )->define_cache();
+		$this->cls( 'Conf' )->load_shared_options();
 
 		// Site options applied already
 		$options = $this->get_options();
@@ -338,33 +360,99 @@ class Activation extends Base {
 
 		/* 2) adv-cache.php; Dropped in v3.0.4 */
 
+		// The drop-in and the runtime conf file are installation-wide: on multisite only the installation primary site writes them.
+		$publishes_shared = ! is_multisite() || get_current_blog_id() === get_main_site_id( get_main_network_id() );
+
 		/* 3) object-cache.php; */
 
-		if ( $options[ self::O_OBJECT ] && ( ! $options[ self::O_DEBUG_DISABLE_ALL ] || is_multisite() ) ) {
+		if ( $publishes_shared && $options[ self::O_OBJECT ] && ( ! $options[ self::O_DEBUG_DISABLE_ALL ] || is_multisite() ) ) {
 			$this->cls( 'Object_Cache' )->update_file( $options );
-		} else {
+		} elseif ( $publishes_shared ) {
 			$this->cls( 'Object_Cache' )->del_file(); // Note: because it doesn't reconnect, which caused setting page OC option changes delayed, thus may meet Connect Test Failed issue (Next refresh will correct it). Not a big deal, will keep as is.
 		}
 
 		/* 4) .htaccess; */
 
 		try {
+			Core::load_thirdparty();
 			$this->cls( 'Htaccess' )->update( $options );
 		} catch ( \Exception $ex ) {
 			Admin_Display::error( wp_kses_post( $ex->getMessage() ) );
 		}
 
-		/* 5) .litespeed_conf.dat; */
+		/* 5) .litespeed_conf.php; */
 
-		if ( ( $options[ self::O_GUEST ] || $options[ self::O_OBJECT ] ) && ( ! $options[ self::O_DEBUG_DISABLE_ALL ] || is_multisite() ) ) {
+		if ( $publishes_shared && ( $options[ self::O_GUEST ] || $options[ self::O_OBJECT ] ) && ( ! $options[ self::O_DEBUG_DISABLE_ALL ] || is_multisite() ) ) {
 			$this->update_conf_data_file( $options );
+		} elseif ( $publishes_shared ) {
+			self::del_conf_data_file();
 		}
+	}
+
+	/**
+	 * Publish the guarded file through a temporary `.php` name, so an interrupted write never leaves unguarded bytes behind.
+	 *
+	 * @since 7.9.2
+	 * @param string $content Complete file content.
+	 * @return bool
+	 */
+	private static function _write_conf_file( $content ) {
+		$temp     = self::$data_file . '.' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$previous = file_exists( self::$data_file ) ? self::$data_file : LSCWP_CONTENT_DIR . '/' . self::CONF_FILE_LEGACY;
+		// Preserve a restricted mode when replacing either configuration format.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fileperms
+		$mode = file_exists( $previous ) ? fileperms( $previous ) : false;
+		$mode = false === $mode ? 0600 : $mode & 0777;
+		// Add owner-write only while publishing, then restore the inherited mode before the file becomes visible.
+		$write_mode = $mode | 0200;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.WP.AlternativeFunctions.rename_rename
+		if ( 0 === file_put_contents( $temp, '', LOCK_EX ) && chmod( $temp, $write_mode ) && strlen( $content ) === file_put_contents( $temp, $content, LOCK_EX ) && chmod( $temp, $mode ) && self::_adopt_conf_owner( $temp, file_exists( $previous ) ? $previous : LSCWP_CONTENT_DIR ) && rename( $temp, self::$data_file ) ) {
+			return true;
+		}
+		wp_delete_file( $temp );
+		Admin_Display::error( __( 'LiteSpeed Cache could not write its runtime configuration file in wp-content. Please check the directory permissions.', 'litespeed-cache' ) );
+		return false;
+	}
+
+	/**
+	 * When running as root, give the file the owner/group of $source so the web process can read it.
+	 *
+	 * @since 7.9.2
+	 * @param string $temp   Temporary file about to be published.
+	 * @param string $source File or directory whose ownership is adopted.
+	 * @return bool
+	 */
+	private static function _adopt_conf_owner( $temp, $source ) {
+		if ( ! function_exists( 'posix_geteuid' ) || 0 !== posix_geteuid() ) {
+			return true;
+		}
+		$uid = fileowner( $source );
+		$gid = filegroup( $source );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chown, WordPress.WP.AlternativeFunctions.file_system_operations_chgrp
+		return false !== $uid && false !== $gid && chown( $temp, $uid ) && chgrp( $temp, $gid );
+	}
+
+	/**
+	 * Remove the legacy plaintext file once no old copy of this plugin's drop-in, which reads only that file, is left in wp-content.
+	 *
+	 * @since 7.9.2
+	 */
+	private function _retire_legacy_conf_file() {
+		$legacy = LSCWP_CONTENT_DIR . '/' . self::CONF_FILE_LEGACY;
+		if ( ! file_exists( $legacy ) ) {
+			return;
+		}
+		if ( 'stale' === $this->cls( 'Object_Cache' )->dropin_state() ) {
+			Admin_Display::error( __( 'LiteSpeed Cache could not refresh wp-content/object-cache.php; the legacy runtime configuration file is kept until then.', 'litespeed-cache' ) );
+			return;
+		}
+		wp_delete_file( $legacy );
 	}
 
 	/**
 	 * Delete data conf file
 	 *
-	 * Removes the .litespeed_conf.dat file.
+	 * Removes the .litespeed_conf.php file.
 	 *
 	 * @since  4.1
 	 * @access private
@@ -377,15 +465,17 @@ class Activation extends Base {
 			WP_Filesystem();
 		}
 
-		if ( $wp_filesystem->exists( self::$data_file ) ) {
-			$wp_filesystem->delete( self::$data_file );
+		foreach ( [ self::CONF_FILE, self::CONF_FILE_LEGACY ] as $name ) {
+			if ( $wp_filesystem->exists( LSCWP_CONTENT_DIR . '/' . $name ) ) {
+				$wp_filesystem->delete( LSCWP_CONTENT_DIR . '/' . $name );
+			}
 		}
 	}
 
 	/**
 	 * Update data conf file for guest mode & object cache
 	 *
-	 * Updates the .litespeed_conf.dat file with relevant settings.
+	 * Updates the .litespeed_conf.php file with relevant settings.
 	 *
 	 * @since  4.1
 	 * @access private
@@ -425,13 +515,28 @@ class Activation extends Base {
 		foreach ( $ids as $v ) {
 			$data[ $v ] = $options[ $v ];
 		}
-		$data = wp_json_encode( $data );
-
-		$old_data = File::read( self::$data_file );
-		if ( $old_data !== $data ) {
-			defined( 'LSCWP_LOG' ) && Debug2::debug( '[Activation] Updating .litespeed_conf.dat' );
-			File::save( self::$data_file, $data );
+		// The file is installation-wide, so network-shared installs take the object cache debug flag from the primary network rather than the last writer's network.
+		if ( Conf::shares_network_settings() && array_key_exists( self::O_DEBUG, $data ) ) {
+			$data[ self::O_DEBUG ] = $this->cls( 'Conf' )->owner_network_conf( self::O_DEBUG );
 		}
+		if ( $options[ self::O_GUEST ] ) {
+			$data[ self::HASH ]       = Vary::cls()->vary_hash();
+			$data['guest_cookie']     = Vary::cookie_scope();
+			$data['logged_in_cookie'] = defined( 'LOGGED_IN_COOKIE' ) ? LOGGED_IN_COOKIE : '';
+		}
+		$content = self::encode_conf_file( $data );
+		if ( false === $content ) {
+			Admin_Display::error( __( 'LiteSpeed Cache could not encode its runtime configuration. Please check the settings for invalid text.', 'litespeed-cache' ) );
+			return;
+		}
+
+		if ( File::read( self::$data_file ) !== $content ) {
+			defined( 'LSCWP_LOG' ) && Debug2::debug( '[Activation] Updating ' . self::CONF_FILE );
+			if ( ! self::_write_conf_file( $content ) ) {
+				return;
+			}
+		}
+		$this->_retire_legacy_conf_file();
 	}
 
 	/**
@@ -473,17 +578,22 @@ class Activation extends Base {
 		if ( ! $content ) {
 			throw new \Exception( 'wp-config file content is empty: ' . wp_kses_post( $conf_file ) );
 		}
-
 		// Remove the line `define('WP_CACHE', true/false);` first
-		if ( defined( 'WP_CACHE' ) ) {
-			$content = preg_replace( '/define\(\s*([\'"])WP_CACHE\1\s*,\s*\w+\s*\)\s*;/sU', '', $content );
+		$content = preg_replace( '/define\(\s*([\'"])WP_CACHE\1\s*,\s*\w+\s*\)\s*;/sU', '', $content );
+		// A PCRE failure returns null, which must never be written over wp-config.php.
+		if ( null === $content ) {
+			throw new \Exception( 'wp-config.php could not be parsed to change the `WP_CACHE` const.' );
 		}
 
-		// Insert const
+		// Insert const right after the real opening tag, which may follow leading whitespace and use any case.
 		if ( $enable ) {
-			$content = preg_replace( '/^<\?php/', "<?php\ndefine( 'WP_CACHE', true );", $content );
+			if ( 1 !== preg_match( self::WP_CONFIG_OPEN_TAG, $content ) ) {
+				throw new \Exception( 'wp-config.php does not start with the required PHP opening tag.' );
+			}
+			$content = preg_replace( self::WP_CONFIG_OPEN_TAG, "\$1<?php\ndefine( 'WP_CACHE', true );", $content, 1 );
 		}
 
+		// Write in place so permissions, ownership, symlinks and read-only protection of wp-config.php are respected.
 		$res = File::save( $conf_file, $content, false, false, false );
 
 		if ( true !== $res ) {
@@ -541,6 +651,11 @@ class Activation extends Base {
 	 * @access public
 	 */
 	public function upgrade() {
+		if ( ! current_user_can( 'update_plugins' ) ) {
+			Admin_Display::error( __( 'Sorry, you are not allowed to update plugins for this site.', 'litespeed-cache' ) );
+			return;
+		}
+
 		$plugin = Core::PLUGIN_FILE;
 
 		/**
@@ -637,6 +752,11 @@ class Activation extends Base {
 	 * @access public
 	 */
 	public function dash_notifier_install_3rd() {
+		if ( ! current_user_can( 'install_plugins' ) || ! current_user_can( 'activate_plugins' ) ) {
+			Admin_Display::error( __( 'Sorry, you are not allowed to install plugins on this site.', 'litespeed-cache' ) );
+			return;
+		}
+
 		! defined( 'SILENCE_INSTALL' ) && define( 'SILENCE_INSTALL', true );
 
 		// phpcs:ignore
@@ -711,7 +831,7 @@ class Activation extends Base {
 				if ( ! empty( $summary['news.zip'] ) ) {
 					Cloud::save_summary( [ 'news.new' => 0 ] );
 
-					$this->cls( 'Debug2' )->beta_test( $summary['zip'] );
+					$this->cls( 'Debug2' )->beta_test( $summary['news.zip'] );
 				}
 				break;
 

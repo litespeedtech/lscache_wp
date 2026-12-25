@@ -31,6 +31,7 @@ class Control extends Root {
 	const BM_PUBLIC_FORCED    = 64;
 	const BM_STALE            = 128;
 	const BM_NOTCACHEABLE     = 256;
+	const BM_NOCACHE_HARD     = 512;
 
 	const X_HEADER = 'X-LiteSpeed-Cache-Control';
 
@@ -76,7 +77,7 @@ class Control extends Root {
 		$this->_response_header_ttls = $this->conf( Base::O_CACHE_TTL_STATUS );
 		foreach ( $this->_response_header_ttls as $k => $v ) {
 			$v = explode( ' ', $v );
-			if ( empty( $v[0] ) || empty( $v[1] ) ) {
+			if ( empty( $v[0] ) || ! isset( $v[1] ) || '' === $v[1] ) {
 				continue;
 			}
 			$this->_response_header_ttls[ $v[0] ] = $v[1];
@@ -191,6 +192,8 @@ class Control extends Root {
 			$first = substr( $code, 0, 1 );
 			if ( '4' === $first || '5' === $first ) {
 				self::set_nocache( '[Ctrl] 4xx/5xx default to no cache [status_header] ' . $code );
+			} elseif ( in_array( (int) $code, [ 302, 303, 307 ], true ) ) {
+				self::set_nocache( '[Ctrl] temporary redirect default to no cache [status_header] ' . $code );
 			}
 		}
 
@@ -365,7 +368,7 @@ class Control extends Root {
 			// return false;
 		// }
 
-		return (bool) ( self::$_control & self::BM_PRIVATE ) && ! self::is_public_forced();
+		return (bool) ( self::$_control & self::BM_PRIVATE );
 	}
 
 	/**
@@ -446,6 +449,18 @@ class Control extends Root {
 	}
 
 	/**
+	 * Switch to a no-cache status that forced-public / forced-cacheable settings cannot override (identity and isolation failures).
+	 *
+	 * @since 7.9.2
+	 * @param string|false $reason The reason to no cache.
+	 * @return void
+	 */
+	public static function set_nocache_hard( $reason = false ) {
+		self::$_control |= self::BM_NOTCACHEABLE | self::BM_NOCACHE_HARD;
+		self::debug( 'X Cache_control -> no Cache (hard) ' . ( is_string( $reason ) ? "( $reason )" : '' ), 5 );
+	}
+
+	/**
 	 * Check current force cacheable bit set.
 	 *
 	 * @access public
@@ -473,6 +488,10 @@ class Control extends Root {
 		// if ( defined( 'LITESPEED_GUEST' ) && LITESPEED_GUEST ) {
 			// return true;
 		// }
+
+		if ( self::$_control & self::BM_NOCACHE_HARD ) {
+			return false;
+		}
 
 		// If it's forced public cacheable.
 		if ( self::is_public_forced() ) {
@@ -519,14 +538,17 @@ class Control extends Root {
 		// Check if is in timed url list or not.
 		$timed_urls      = Utility::wildcard2regex( $this->conf( Base::O_PURGE_TIMED_URLS ) );
 		$timed_urls_time = $this->conf( Base::O_PURGE_TIMED_URLS_TIME );
-		if ( $timed_urls && $timed_urls_time ) {
+		$scheduled_time  = $timed_urls_time ? \DateTimeImmutable::createFromFormat( 'H:i:s', $timed_urls_time, wp_timezone() ) : false;
+		if ( ! $scheduled_time && $timed_urls_time ) {
+			$scheduled_time = \DateTimeImmutable::createFromFormat( 'H:i', $timed_urls_time, wp_timezone() );
+		}
+		if ( $timed_urls && $scheduled_time ) {
 			$current_url = Tag::build_uri_tag( true );
 			// Use time limit ttl.
-			$scheduled_time = strtotime( $timed_urls_time );
-			$ttl            = $scheduled_time - current_time('timestamp'); // phpcs:ignore WordPress.DateTime.CurrentTimeTimestamp
-			if ( $ttl < 0 ) {
-				$ttl += 86400; // add one day
+			if ( $scheduled_time->getTimestamp() <= time() ) {
+				$scheduled_time = $scheduled_time->modify( '+1 day' );
 			}
+			$ttl = $scheduled_time->getTimestamp() - time();
 			foreach ( $timed_urls as $v ) {
 				if ( false !== strpos( $v, '*' ) ) {
 					if ( preg_match( '#' . $v . '#iU', $current_url ) ) {
@@ -572,12 +594,20 @@ class Control extends Root {
 	 * @return string          Redirect location.
 	 */
 	public function check_redirect( $location, $status ) {
+		if ( $location ) {
+			$status = (int) $status;
+			if ( in_array( $status, [ 302, 303, 307 ], true ) && ! array_key_exists( $status, $this->_response_header_ttls ) ) {
+				self::set_nocache( 'temporary redirect ' . $status );
+				return $location;
+			}
+		}
+
 		$script_uri = '';
 		if ( !empty( $_SERVER['SCRIPT_URI'] ) ) {
-			$script_uri = sanitize_text_field( wp_unslash( $_SERVER['SCRIPT_URI'] ) );
+			$script_uri = wp_unslash( $_SERVER['SCRIPT_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- URL comparison must preserve encoding.
 		} elseif ( !empty( $_SERVER['REQUEST_URI'] ) ) {
 			$home       = trailingslashit( home_url() );
-			$script_uri = $home . ltrim( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ), '/' );
+			$script_uri = $home . ltrim( wp_unslash( $_SERVER['REQUEST_URI'] ), '/' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- URL comparison must preserve encoding.
 		}
 
 		if ( '' !== $script_uri ) {
@@ -588,7 +618,7 @@ class Control extends Root {
 
 			$is_same_redirect = true;
 
-			$query_string = ! empty( $_SERVER['QUERY_STRING'] ) ? sanitize_text_field( wp_unslash( $_SERVER['QUERY_STRING'] ) ) : '';
+			$query_string = ! empty( $_SERVER['QUERY_STRING'] ) ? wp_unslash( $_SERVER['QUERY_STRING'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- URI comparisons must preserve percent encoding.
 			foreach ( $to_check as $v ) {
 				$url_parsed = PHP_URL_QUERY === $v ? $query_string : wp_parse_url( $script_uri, $v );
 
@@ -633,6 +663,13 @@ class Control extends Root {
 		}
 
 		$hdr = self::X_HEADER . ': ';
+
+		// QUIC.cloud's FPO page fetch: never cached, whatever forces cache; is_cacheable() is left as is so the page keeps its image replacement.
+		if ( FPO::is_qc_fetch() ) {
+			self::debug( '❌ forced no cache [reason] QUIC.cloud FPO fetch' );
+			$hdr .= 'no-cache' . $esi_hdr;
+			return $hdr;
+		}
 
 		// phpcs:ignore WordPress.NamingConventions.ValidHookName.NotLowercase
 		if ( defined( 'DONOTCACHEPAGE' ) && apply_filters( 'litespeed_const_DONOTCACHEPAGE', DONOTCACHEPAGE ) ) {
@@ -697,9 +734,24 @@ class Control extends Root {
 			// return;
 		// }
 
+		// REST authentication may finish after the early vary check; inspect the current user again before sending cache headers.
+		if ( $this->cls( 'REST' )->is_rest() && ( is_user_logged_in() || isset( $_SERVER['PHP_AUTH_USER'] ) || ! empty( $_SERVER['HTTP_AUTHORIZATION'] ) || ! empty( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) ) ) {
+			self::set_nocache_hard( 'authenticated REST request' );
+			return;
+		}
+
 		if ( is_preview() ) {
 			self::set_nocache( 'preview page' );
 			return;
+		}
+
+		// Public logged-in caching is safe only for published objects.
+		if ( is_user_logged_in() ) {
+			$queried = get_queried_object();
+			if ( is_object( $queried ) && isset( $queried->post_status ) && 'publish' !== get_post_status( $queried ) ) {
+				self::set_nocache_hard( 'logged-in non-public object' );
+				return;
+			}
 		}
 
 		// Check if has metabox non-cacheable setting or not.
@@ -710,9 +762,9 @@ class Control extends Root {
 
 		// Check if URI is forced public cache.
 		$excludes = $this->conf( Base::O_CACHE_FORCE_PUB_URI );
-		$req_uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
-		$hit      = Utility::str_hit_array( $req_uri, $excludes, true );
-		if ( $hit ) {
+		$req_uri  = isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Matching must preserve encoded path characters.
+		$hit      = REST::str_hit_uri( $req_uri, $excludes, true );
+		if ( $hit && ! defined( 'LSCACHE_IS_ESI' ) ) {
 			list( $result, $this_ttl ) = $hit;
 			self::set_public_forced( 'Setting: ' . $result );
 			self::debug( 'Forced public cacheable due to setting: ' . $result );
@@ -727,7 +779,7 @@ class Control extends Root {
 
 		// Check if URI is forced cache.
 		$excludes = $this->conf( Base::O_CACHE_FORCE_URI );
-		$hit      = Utility::str_hit_array( $req_uri, $excludes, true );
+		$hit      = REST::str_hit_uri( $req_uri, $excludes, true );
 		if ( $hit ) {
 			list( $result, $this_ttl ) = $hit;
 			self::force_cacheable();
@@ -771,35 +823,70 @@ class Control extends Root {
 		$is_mobile_conf = apply_filters( 'litespeed_is_mobile', false );
 		if ( ! $this->conf( Base::O_CACHE_MOBILE ) ) {
 			if ( $is_mobile_conf ) {
-				self::set_nocache( 'mobile' );
+				self::set_nocache_hard( 'mobile' );
 			}
 			return;
 		}
 
-		$env_vary = isset( $_SERVER['LSCACHE_VARY_VALUE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['LSCACHE_VARY_VALUE'] ) ) : '';
-		if ( !$env_vary && isset( $_SERVER['HTTP_X_LSCACHE_VARY_VALUE'] ) ) {
-			$env_vary = sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_LSCACHE_VARY_VALUE'] ) );
-		}
+		// Without the server env, a non-LiteSpeed origin behind an edge cache receives the mobile split as a request header (cacheability parity only).
+		$env_vary  = isset( $_SERVER['LSCACHE_VARY_VALUE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['LSCACHE_VARY_VALUE'] ) ) : ( self::_mobile_vary_header() ? 'ismobile' : '' );
+		$is_mobile = self::is_mobile();
+		// Themes render with wp_is_mobile() (case-sensitive) while the server splits with [NC]: cache the page only in the bucket both agree on.
+		$wp_mobile = wp_is_mobile();
 		if ( $env_vary && false !== strpos( $env_vary, 'ismobile' ) ) {
-			if ( ! wp_is_mobile() && ! $is_mobile_conf ) {
-				self::set_nocache( 'is not mobile' ); // todo: no need to uncache, it will correct vary value in vary finalize anyways.
+			if ( ! $is_mobile_conf && ( ! $is_mobile || ! $wp_mobile ) ) {
+				self::set_nocache_hard( 'is not mobile' );
 				return;
 			}
-		} elseif ( wp_is_mobile() || $is_mobile_conf ) {
-			self::set_nocache( 'is mobile' );
+		} elseif ( $is_mobile || $wp_mobile || $is_mobile_conf ) {
+			self::set_nocache_hard( 'is mobile' );
 			return;
 		}
 	}
 
 	/**
-	 * Check if is mobile for filter `litespeed_is_mobile` in API.
+	 * Whether a non-LiteSpeed origin received the edge's `ismobile` vary token in the X-LSCACHE-VARY-VALUE request header.
+	 *
+	 * A LiteSpeed origin (identified by LSWS_EDITION or SERVER_SOFTWARE, regardless of LITESPEED_SERVER_TYPE) computes its own vary, so the header is ignored there.
+	 *
+	 * @since 7.9.2
+	 * @return bool
+	 */
+	private static function _mobile_vary_header() {
+		if ( ! isset( $_SERVER['HTTP_X_LSCACHE_VARY_VALUE'] ) ) {
+			return false;
+		}
+
+		$lsws_edition    = isset( $_SERVER['LSWS_EDITION'] ) ? sanitize_text_field( wp_unslash( $_SERVER['LSWS_EDITION'] ) ) : '';
+		$server_software = isset( $_SERVER['SERVER_SOFTWARE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['SERVER_SOFTWARE'] ) ) : '';
+		if ( '' !== $lsws_edition || 0 === stripos( $server_software, 'LiteSpeed' ) ) {
+			return false;
+		}
+
+		$tokens = preg_split( '/[+\s,]+/', strtolower( sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_LSCACHE_VARY_VALUE'] ) ) ), -1, PREG_SPLIT_NO_EMPTY );
+		return in_array( 'ismobile', $tokens, true );
+	}
+
+	/**
+	 * Match the server's effective mobile list; retain WordPress detection when no split is enabled.
 	 *
 	 * @since 3.0
 	 * @access public
 	 * @return bool
 	 */
 	public static function is_mobile() {
-		return wp_is_mobile();
+		$cls = self::cls();
+		if ( ! $cls->conf( Base::O_CACHE_MOBILE ) && ! $cls->conf( Base::O_GUEST ) ) {
+			return wp_is_mobile();
+		}
+		$rules = Htaccess::filter_list( $cls->conf( Base::O_CACHE_MOBILE_RULES ), Htaccess::PATTERN_REGEX_LITERAL, Base::O_CACHE_MOBILE_RULES, false );
+		$ua    = isset( $_SERVER['HTTP_USER_AGENT'] ) && is_string( $_SERVER['HTTP_USER_AGENT'] ) ? wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Literal matching must use the server's original UA bytes.
+		foreach ( $rules as $rule ) {
+			if ( false !== stripos( $ua, $rule ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -860,8 +947,8 @@ class Control extends Root {
 
 		// Check private cache URI setting.
 		$excludes = $this->conf( Base::O_CACHE_PRIV_URI );
-		$req_uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
-		$result   = Utility::str_hit_array( $req_uri, $excludes );
+		$req_uri  = isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Matching must preserve encoded path characters.
+		$result   = REST::str_hit_uri( $req_uri, $excludes );
 		if ( $result ) {
 			self::set_private( 'Admin cfg Private Cached URI: ' . $result );
 		}
@@ -869,7 +956,7 @@ class Control extends Root {
 		if ( ! self::is_forced_cacheable() ) {
 			// Check if URI is excluded from cache.
 			$excludes = $this->cls( 'Data' )->load_cache_nocacheable( $this->conf( Base::O_CACHE_EXC ) );
-			$result   = Utility::str_hit_array( $req_uri, $excludes );
+			$result   = REST::str_hit_uri( $req_uri, $excludes );
 			if ( $result ) {
 				return $this->_no_cache_for( 'Admin configured URI Do not cache: ' . $result );
 			}

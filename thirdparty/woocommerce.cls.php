@@ -14,7 +14,11 @@ defined('WPINC') || exit();
 
 use LiteSpeed\API;
 use LiteSpeed\Base;
+use LiteSpeed\Control;
 use LiteSpeed\ESI;
+use LiteSpeed\Tag;
+use Automattic\WooCommerce\Internal\OrderReviews\Endpoint;
+use Automattic\WooCommerce\Utilities\FeaturesUtil;
 
 /**
  * WooCommerce third-party integration for LiteSpeed Cache.
@@ -77,13 +81,14 @@ class WooCommerce extends Base {
 
 		add_action('litespeed_control_finalize', [ $this, 'set_control' ]);
 		add_action('litespeed_tag_finalize', [ $this, 'set_tag' ]);
+		add_filter( 'rest_pre_dispatch', [ $this, 'nocache_store_api' ], 1, 3 );
+		add_action( 'template_redirect', [ $this, 'nocache_guest_customer' ] );
 
 		// Purge affected product caches when WooCommerce stock changes, including cancellation restocks.
 		add_action('woocommerce_product_set_stock', [ $this, 'purge_product' ]);
 		add_action('woocommerce_variation_set_stock', [ $this, 'purge_product' ]); // #984479 Update variations stock
 		add_action( 'woocommerce_product_set_stock_status', [ $this, 'purge_product_stock_status' ], 10, 3 );
 		add_action( 'woocommerce_variation_set_stock_status', [ $this, 'purge_product_stock_status' ], 10, 3 );
-		add_action( 'woocommerce_order_status_cancelled', [ $this, 'purge_cancelled_order_products' ], 20 );
 
 		// Purge product pages when WooCommerce scheduled sales flip prices (#941).
 		// Daily cron after-hooks (WC < 10.5 path, and post-10.5 safety net for products missed by AS):
@@ -95,20 +100,15 @@ class WooCommerce extends Base {
 		add_action( 'wc_product_end_scheduled_sale', [ $this, 'purge_products_on_sale_change' ], 99 );
 
 		add_action('comment_post', [ $this, 'add_review' ], 10, 3);
+		add_action('litespeed_api_purge_post', [ $this, 'backend_purge' ]);
+		add_action('delete_term_relationships', [ $this, 'delete_rel' ], 10, 2);
 
 		if ( $this->esi_enabled ) {
-			if ( function_exists('is_shop') && ! is_shop() ) {
-				add_action('litespeed_tpl_normal', [ $this, 'set_block_template' ]);
-				// No need for add-to-cart button
-				// add_action( 'litespeed_esi_load-wc-add-to-cart-form', [ $this, 'load_add_to_cart_form_block' ] ) ;
-
-				add_action('litespeed_esi_load-storefront-cart-header', [ $this, 'load_cart_header' ]);
-				add_action('litespeed_esi_load-widget', [ $this, 'register_post_view' ]);
-			}
-
-			if ( function_exists('is_product') && is_product() ) {
-				add_filter('litespeed_esi_params', [ $this, 'add_post_id' ], 10, 2);
-			}
+			add_action( 'template_redirect', [ $this, 'bypass_order_review_gate_for_nonce' ], 0 );
+			add_action( 'template_redirect', [ $this, 'register_templates' ] );
+			add_action('litespeed_esi_load-storefront-cart-header', [ $this, 'load_cart_header' ]);
+			add_action('litespeed_esi_load-widget', [ $this, 'register_post_view' ]);
+			add_filter('litespeed_esi_params', [ $this, 'add_post_id' ], 10, 2);
 
 			// #612331 - remove WooCommerce geolocation redirect on ESI page (PR#708)
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- ESI parameter detection, not processing user input.
@@ -118,8 +118,6 @@ class WooCommerce extends Base {
 		}
 
 		if ( is_admin() ) {
-			add_action('litespeed_api_purge_post', [ $this, 'backend_purge' ]); // todo
-			add_action('delete_term_relationships', [ $this, 'delete_rel' ], 10, 2);
 			add_action('litespeed_settings_tab', [ $this, 'settings_add_tab' ]);
 			add_action('litespeed_settings_content', [ $this, 'settings_add_content' ]);
 			add_filter('litespeed_widget_default_options', [ $this, 'wc_widget_default' ], 10, 2);
@@ -143,6 +141,62 @@ class WooCommerce extends Base {
 	}
 
 	/**
+	 * Let verified nonce fragments reach the ESI template on order review pages.
+	 *
+	 * ESI requests lack the parent request's order key, so WooCommerce's gate
+	 * would otherwise render a 404 before the nonce template can run. Only the
+	 * GET template branch is bypassed; feed and trackback requests retain the gate.
+	 *
+	 * @return void
+	 */
+	public function bypass_order_review_gate_for_nonce() {
+		if ( ! isset( $_SERVER['REQUEST_METHOD'] ) || 'GET' !== $_SERVER['REQUEST_METHOD'] || is_feed() || is_trackback() ) {
+			return;
+		}
+
+		if ( ! $this->esi_enabled || ! defined( 'LSCACHE_IS_ESI' ) || 'nonce' !== LSCACHE_IS_ESI || ! ESI::cls()->is_valid_request() ) {
+			return;
+		}
+
+		if ( ! function_exists( 'wc_get_container' ) || ! class_exists( Endpoint::class ) || ! is_callable( [ FeaturesUtil::class, 'feature_is_enabled' ] ) || ! FeaturesUtil::feature_is_enabled( 'customer_review_request' ) ) {
+			return;
+		}
+
+		$endpoint = wc_get_container()->get( Endpoint::class );
+		remove_action( 'template_redirect', [ $endpoint, 'gate_request' ], 10 );
+	}
+
+	/**
+	 * Keep the session-bound WooCommerce Store API out of the public page cache.
+	 *
+	 * @since 7.9.2
+	 * @param mixed            $result  Pre-dispatch result.
+	 * @param \WP_REST_Server  $server  REST server instance.
+	 * @param \WP_REST_Request $request Current REST request.
+	 * @return mixed
+	 */
+	public function nocache_store_api( $result, $server, $request ) {
+		$route = is_object( $request ) && is_callable( [ $request, 'get_route' ] ) ? $request->get_route() : '';
+		if ( is_string( $route ) && ( '/wc/store/' === substr( $route, 0, 10 ) || '/wc/store' === $route ) ) {
+			Control::set_nocache_hard( 'WooCommerce Store API' );
+		}
+		return $result;
+	}
+
+	/**
+	 * Keep a guest's WooCommerce customer details out of the public page cache.
+	 *
+	 * @since 7.9.6
+	 * @return void
+	 */
+	public function nocache_guest_customer() {
+		$session = function_exists( 'WC' ) ? ( WC()->session ?? null ) : null;
+		if ( ! defined( 'LSCACHE_IS_ESI' ) && ! is_user_logged_in() && is_callable( [ $session, 'get' ] ) && $session->get( 'customer' ) ) {
+			Control::set_nocache_hard( 'WooCommerce guest customer data' );
+		}
+	}
+
+	/**
 	 * Purge esi private tag.
 	 *
 	 * @since  1.6.3
@@ -152,6 +206,17 @@ class WooCommerce extends Base {
 	public function purge_esi() {
 		do_action('litespeed_debug', '3rd woo purge ESI in action: ' . current_filter());
 		do_action('litespeed_purge_private_esi', 'storefront-cart-header');
+	}
+
+	/**
+	 * Register page-specific templates after the main query is available.
+	 *
+	 * @return void
+	 */
+	public function register_templates() {
+		if ( function_exists( 'is_shop' ) && ! is_shop() ) {
+			add_action( 'litespeed_tpl_normal', [ $this, 'set_block_template' ] );
+		}
 	}
 
 	/**
@@ -459,7 +524,7 @@ class WooCommerce extends Base {
 	 * @return array
 	 */
 	public function add_post_id( $params, $block_id ) {
-		if ( 'widget' === $block_id ) {
+		if ( 'widget' === $block_id && function_exists( 'is_product' ) && is_product() ) {
 			if ( 'WC_Widget_Recently_Viewed' === $params[ API::PARAM_NAME ] ) {
 				$params[ self::ESI_PARAM_POSTID ] = get_the_ID();
 			}
@@ -513,9 +578,8 @@ class WooCommerce extends Base {
 		// Check if product has a cache ttl limit or not.
 		$sale_from = (int) get_post_meta( $id, '_sale_price_dates_from', true );
 		$sale_to   = (int) get_post_meta( $id, '_sale_price_dates_to', true );
-		// phpcs:ignore WordPress.DateTime.CurrentTimeTimestamp.Requested -- Need local timestamp for WooCommerce sale dates.
-		$now = current_time('timestamp');
-		$ttl = false;
+		$now       = time();
+		$ttl       = false;
 
 		if ( $sale_from && $now < $sale_from ) {
 			$ttl = $sale_from - $now;
@@ -578,6 +642,10 @@ class WooCommerce extends Base {
 		}
 
 		$woocom = WC();
+		if ( ! $esi_id && ! $this->conf( self::O_CART_VARY ) && $woocom && ! empty( $woocom->cart ) && $woocom->cart->get_cart_contents_count() > 0 ) {
+			Control::set_nocache_hard( 'WooCommerce cart without a cart vary' );
+			return;
+		}
 		if ( ! $woocom || empty( $woocom->session ) ) {
 			return;
 		}
@@ -667,49 +735,13 @@ class WooCommerce extends Base {
 	}
 
 	/**
-	 * Purge managed-stock products when a WooCommerce order is cancelled.
-	 *
-	 * Cancellation restores stock quantities. Purge affected product pages to
-	 * prevent stale frontend stock display.
-	 *
-	 * @since 7.7
-	 * @param int $order_id WooCommerce order ID.
-	 * @return void
-	 */
-	public function purge_cancelled_order_products( $order_id ) {
-		if ( ! function_exists( 'wc_get_order' ) ) {
-			return;
-		}
-
-		$order = wc_get_order( $order_id );
-		if ( ! $order ) {
-			return;
-		}
-
-		$products = [];
-		foreach ( $order->get_items( 'line_item' ) as $item ) {
-			$product = $item->get_product();
-			if ( ! $product || ! $product->managing_stock() ) {
-				continue;
-			}
-
-			$products[ $product->get_id() ] = $product;
-		}
-
-		foreach ( $products as $product ) {
-			do_action( 'litespeed_debug', '[3rd] Woo Purge cancelled order managed stock [pid] ' . $product->get_id() );
-			$this->purge_product( $product );
-		}
-	}
-
-	/**
 	 * Purge products whose sale status flipped (#941).
 	 *
 	 * Handles both WC paths:
 	 * - Daily cron after-hooks (`wc_after_products_starting_sales` / `wc_after_products_ending_sales`) → array of IDs.
 	 * - Per-product Action Scheduler events (`wc_product_start_scheduled_sale` / `wc_product_end_scheduled_sale`, WC 10.5+) → single ID.
 	 *
-	 * Force purge via `$stock_status_changed = true` so a price flip is not gated by the stock-update interval config.
+	 * Force purge via `$force = true` so a price flip is not gated by the stock-update interval config.
 	 *
 	 * @since 7.9
 	 * @param int|int[] $product_ids Single product ID (per-product AS callback) or array of IDs (daily cron after-hook).
@@ -726,7 +758,7 @@ class WooCommerce extends Base {
 				continue;
 			}
 			do_action( 'litespeed_debug', '[3rd] Woo Purge sale change [pid] ' . $product->get_id() );
-			$this->purge_product( $product, true );
+			$this->purge_product( $product, true, true );
 		}
 	}
 
@@ -739,79 +771,63 @@ class WooCommerce extends Base {
 	 *
 	 * @param \WC_Product $product Product object.
 	 * @param bool        $stock_status_changed Whether this call is due to stock status transition.
+	 * @param bool        $force Purge by the post purge rules whatever the interval setting.
 	 * @return void
 	 */
-	public function purge_product( $product, $stock_status_changed = false ) {
+	public function purge_product( $product, $stock_status_changed = false, $force = false ) {
 		do_action( 'litespeed_debug', '[3rd] Woo Purge [pid] ' . $product->get_id() );
 
-		$do_purge = function ( $action, $debug = '' ) use ( $product, $stock_status_changed ) {
-			$config = apply_filters( 'litespeed_conf', self::O_UPDATE_INTERVAL );
-			if ( is_null( $config ) ) {
-				$config = self::O_PQS_CS;
-			}
+		$config = apply_filters( 'litespeed_conf', self::O_UPDATE_INTERVAL );
+		if ( is_null( $config ) ) {
+			$config = self::O_PQS_CS;
+		}
 
-			if ( self::O_PQS_CQS === $config ) {
-				$action();
-				if ( $debug ) {
-					do_action( 'litespeed_debug', $debug );
-				}
-			} elseif ( ! $stock_status_changed && self::O_PQS_CS !== $config && $product->is_in_stock() ) {
-				do_action( 'litespeed_debug', '[3rd] Woo No purge needed [option] ' . $config );
-				return false;
-			} elseif ( self::O_PS_CN !== $config && ( $stock_status_changed || ! $product->is_in_stock() ) ) {
-				$action();
-				if ( $debug ) {
-					do_action( 'litespeed_debug', $debug );
-				}
-			}
-			return true;
-		};
+		// A quantity change purges the product for options 0 and 3, and its categories for option 3 only.
+		if ( ! $stock_status_changed && ! in_array( $config, [ self::O_PQS_CS, self::O_PQS_CQS ], true ) ) {
+			do_action( 'litespeed_debug', '[3rd] Woo No purge needed [option] ' . $config );
+			return;
+		}
+		$cats = $stock_status_changed ? self::O_PS_CN !== $config : self::O_PQS_CQS === $config;
+		// Only a stock status or price change follows the site's post purge rules.
+		$full = $force || ( $cats && $stock_status_changed );
 
-		if (
-			! $do_purge(
-				function () use ( $product ) {
-					$this->backend_purge( $product->get_id() );
-				}
-			)
-		) {
+		// A variation's page is its parent's #984479.
+		$vid  = $product->get_id();
+		$pid  = $product->is_type( 'variation' ) ? $product->get_parent_id() : $vid;
+		$ids  = [ $vid, $pid ];
+		$wpml = defined( 'WPML_PLUGIN_BASENAME' );
+		if ( $wpml ) {
+			// Other languages of the product ##972971.
+			$type         = apply_filters( 'wpml_element_type', get_post_type( $pid ) );
+			$trid         = apply_filters( 'wpml_element_trid', false, $pid, $type );
+			$translations = apply_filters( 'wpml_get_element_translations', [], $trid, $type );
+			foreach ( $translations as $translation ) {
+				$ids[] = (int) $translation->element_id;
+			}
+		}
+
+		foreach ( array_unique( $ids ) as $id ) {
+			if ( $full ) {
+				do_action( 'litespeed_purge_post', $id );
+				continue;
+			}
+			do_action( 'litespeed_purge', Tag::TYPE_POST . $id );
+			// Not for the variation itself: backend_purge() would purge its parent by the post rules.
+			if ( $cats && ( $id === $pid || $id !== $vid ) ) {
+				$this->backend_purge( $id );
+			}
+		}
+
+		if ( ! $wpml || ! $cats ) {
 			return;
 		}
 
-		do_action( 'litespeed_purge_post', $product->get_id() );
-
-		// Check if is variation, purge stock too #984479.
-		if ( $product->is_type( 'variation' ) ) {
-			do_action( 'litespeed_purge_post', $product->get_parent_id() );
-		}
-
-		// Check if WPML is enabled ##972971.
-		if ( defined( 'WPML_PLUGIN_BASENAME' ) ) {
-			// Check if it is a variable product and get post/parent ID.
-			$wpml_purge_id = $product->is_type( 'variation' ) ? $product->get_parent_id() : $product->get_id();
-			$type          = apply_filters( 'wpml_element_type', get_post_type( $wpml_purge_id ) );
-			$trid          = apply_filters( 'wpml_element_trid', false, $wpml_purge_id, $type );
-			$translations  = apply_filters( 'wpml_get_element_translations', [], $trid, $type );
-			foreach ( $translations as $lang => $translation ) {
-				do_action( 'litespeed_debug', '[3rd] Woo WPML purge language: ' . $translation->language_code . ' , post ID: ' . $translation->element_id );
-				do_action( 'litespeed_purge_post', $translation->element_id );
-				// use the $translation->element_id as it is post ID of other languages.
-			}
-
-			// Check other languages category and purge if configured.
-			// wp_get_post_terms() only returns default language category ID.
-			$default_cats = wp_get_post_terms( $wpml_purge_id, 'product_cat' );
-			$languages    = apply_filters( 'wpml_active_languages', null );
-
-			foreach ( $default_cats as $default_cat ) {
-				foreach ( $languages as $language ) {
-					$tr_cat_id = icl_object_id( $default_cat->term_id, 'product_cat', false, $language['code'] );
-					$do_purge(
-						function () use ( $tr_cat_id ) {
-							do_action( 'litespeed_purge', self::CACHETAG_TERM . $tr_cat_id );
-						},
-						'[3rd] Woo Purge WPML category [language] ' . $language['code'] . ' [cat] ' . $tr_cat_id
-					);
-				}
+		// wp_get_post_terms() only returns default language category ID.
+		$default_cats = wp_get_post_terms( $pid, 'product_cat' );
+		$languages    = apply_filters( 'wpml_active_languages', null );
+		foreach ( $default_cats as $default_cat ) {
+			foreach ( $languages as $language ) {
+				do_action( 'litespeed_purge', self::CACHETAG_TERM . icl_object_id( $default_cat->term_id, 'product_cat', false, $language['code'] ) );
 			}
 		}
 	}
@@ -837,7 +853,10 @@ class WooCommerce extends Base {
 			return;
 		}
 		foreach ( $term_ids as $term_id ) {
-			do_action( 'litespeed_purge', self::CACHETAG_TERM . $term_id );
+			$term = get_term_by( 'term_taxonomy_id', (int) $term_id );
+			if ( $term && ! is_wp_error( $term ) ) {
+				do_action( 'litespeed_purge', self::CACHETAG_TERM . $term->term_id );
+			}
 		}
 	}
 
@@ -856,8 +875,14 @@ class WooCommerce extends Base {
 			return;
 		}
 
-		if ( ! isset( $post_id ) || false === wc_get_product( $post_id ) ) {
+		$product = isset( $post_id ) ? wc_get_product( $post_id ) : false;
+		if ( ! $product ) {
 			return;
+		}
+
+		// A variation's post type is not public; its product page lives under the parent.
+		if ( $product->is_type( 'variation' ) && $product->get_parent_id() ) {
+			do_action( 'litespeed_purge_post', $product->get_parent_id() );
 		}
 
 		$cats = $this->get_cats( $post_id );
@@ -908,7 +933,7 @@ class WooCommerce extends Base {
 
 		$recent_reviews = $wp_widget_factory->widgets['WC_Widget_Recent_Reviews'];
 		if ( ! is_null( $recent_reviews ) ) {
-			do_action( 'litespeed_tag_add_widget', $recent_reviews->id );
+			do_action( 'litespeed_purge_widget', $recent_reviews->id );
 		}
 	}
 
@@ -1008,8 +1033,13 @@ class WooCommerce extends Base {
 	 * @return void
 	 */
 	public static function bulk_edit_purge() {
+		// phpcs:ignore WordPress.WP.Capabilities.Unknown -- `edit_products` is registered by WooCommerce, whose presence is checked first.
+		if ( ! function_exists( 'wc_get_product' ) || ! current_user_can( 'edit_products' ) ) {
+			return;
+		}
+
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Third-party plugin action; cannot enforce here.
-		if ( empty( $_POST['type'] ) || 'saveproducts' !== $_POST['type'] || empty( $_POST['data'] ) ) {
+		if ( empty( $_POST['type'] ) || 'saveproducts' !== $_POST['type'] || empty( $_POST['data'] ) || ! is_array( $_POST['data'] ) ) {
 			return;
 		}
 
@@ -1023,32 +1053,41 @@ class WooCommerce extends Base {
 		 *      )
 		 *  )
 		 */
-		$stock_string_arr = [];
+		$product_ids = [];
 
 		// Ensure data is unslashed before processing.
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Third-party plugin may not send nonce. Data format defined by third-party plugin.
 		$data = isset( $_POST['data'] ) ? wp_unslash( $_POST['data'] ) : [];
 
 		foreach ( (array) $data as $stock_value ) {
-			$stock_string_arr = array_merge( $stock_string_arr, explode( '#^#', (string) $stock_value ) );
+			if ( ! is_string( $stock_value ) ) {
+				continue;
+			}
+			foreach ( explode( '#^#', $stock_value ) as $edited_stock ) {
+				$product_id = (int) strtok( $edited_stock, '$' );
+				if ( $product_id > 0 ) {
+					$product_ids[ $product_id ] = true;
+				}
+			}
+		}
+
+		if ( ! $product_ids ) {
+			return;
 		}
 
 		$lscwp_3rd_woocommerce = new self();
 
-		if ( count( $stock_string_arr ) < 1 ) {
-			return;
-		}
-
-		foreach ( $stock_string_arr as $edited_stock ) {
-			$product_id = (int) strtok( (string) $edited_stock, '$' );
-			$product    = wc_get_product( $product_id );
+		// The same product can appear in several edited columns; purge it once per request.
+		foreach ( array_keys( $product_ids ) as $product_id ) {
+			$product = wc_get_product( $product_id );
 
 			if ( empty( $product ) ) {
 				do_action( 'litespeed_debug', '3rd woo purge: ' . $product_id . ' not found.' );
 				continue;
 			}
 
-			$lscwp_3rd_woocommerce->purge_product( $product );
+			// An editor's bulk edit is a product update, not a stock event.
+			$lscwp_3rd_woocommerce->purge_product( $product, true, true );
 		}
 	}
 }

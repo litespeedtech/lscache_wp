@@ -3,7 +3,7 @@
  * Plugin Name:       LiteSpeed Cache
  * Plugin URI:        https://www.litespeedtech.com/products/cache-plugins/wordpress-acceleration
  * Description:       High-performance page caching and site optimization from LiteSpeed
- * Version:           7.9.1-a2
+ * Version:           7.9.6-b21
  * Author:            LiteSpeed Technologies
  * Author URI:        https://www.litespeedtech.com
  * License:           GPLv3
@@ -35,7 +35,7 @@ if ( defined( 'LSCWP_V' ) ) {
 	return;
 }
 
-! defined( 'LSCWP_V' ) && define( 'LSCWP_V', '7.9.1-a2' );
+! defined( 'LSCWP_V' ) && define( 'LSCWP_V', '7.9.6-b21' );
 
 ! defined( 'LSCWP_CONTENT_DIR' ) && define( 'LSCWP_CONTENT_DIR', WP_CONTENT_DIR );
 ! defined( 'LSCWP_DIR' ) && define( 'LSCWP_DIR', __DIR__ . '/' ); // Full absolute path '/var/www/html/***/wp-content/plugins/litespeed-cache/' or MU
@@ -66,10 +66,11 @@ unset( $site_url );
 unset( $wp_content_url );
 ! defined( 'LITESPEED_STATIC_DIR' ) && define( 'LITESPEED_STATIC_DIR', LSCWP_CONTENT_DIR . '/' . LITESPEED_DATA_FOLDER ); // Full static cache folder path '/var/www/html/***/wp-content/litespeed'
 
-! defined( 'LITESPEED_TIME_OFFSET' ) && define( 'LITESPEED_TIME_OFFSET', get_option( 'gmt_offset' ) * 60 * 60 );
+// A stale option cache can return gmt_offset as "" (named timezone), and "" * int is a TypeError on PHP 8.
+! defined( 'LITESPEED_TIME_OFFSET' ) && define( 'LITESPEED_TIME_OFFSET', (float) get_option( 'gmt_offset' ) * 60 * 60 );
 
 // Placeholder for lazyload img
-! defined( 'LITESPEED_PLACEHOLDER' ) && define( 'LITESPEED_PLACEHOLDER', 'data:image/gif;base64,R0lGODdhAQABAPAAAMPDwwAAACwAAAAAAQABAAACAkQBADs=' );
+! defined( 'LITESPEED_PLACEHOLDER' ) && define( 'LITESPEED_PLACEHOLDER', '' );
 
 // Auto register LiteSpeed classes
 require_once LSCWP_DIR . 'autoload.php';
@@ -106,6 +107,11 @@ if ( ! defined( 'LITESPEED_SERVER_TYPE' ) ) {
 	} else {
 		define( 'LITESPEED_SERVER_TYPE', 'NONE' );
 	}
+}
+
+// Server cron run by a non-CLI SAPI outside the web server (e.g. cPanel /usr/bin/php = php-cgi): treat as CLI so purges are queued and delivered via loopback
+if ( ! defined( 'LITESPEED_CLI' ) && 'NONE' === LITESPEED_SERVER_TYPE && empty( $_SERVER['X-LSCACHE'] ) && ! isset( $_SERVER['REQUEST_METHOD'] ) && wp_doing_cron() ) {
+	define( 'LITESPEED_CLI', true );
 }
 
 // Checks if caching is allowed via server variable
