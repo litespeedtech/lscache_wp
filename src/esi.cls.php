@@ -256,6 +256,7 @@ class ESI extends Root {
 			$cache = $atts['cache'];
 			unset($atts['cache']);
 		}
+		unset( $atts['is_json'] );
 
 		$silence = false;
 		if (!empty($atts['_ls_silence'])) {

@@ -271,6 +271,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Cache** Block themes: a returning commenter's details and pending comment are no longer stored in the public cache. (GoldenSW #1085)
 * **ESI** Fixed ESI blocks not loading on block themes that escape `&` in the include URL. (PR#1132)
 * **ESI** Fixed the admin bar Edit link pointing to the front page on URLs with a query string. (PR#1113)
+* **ESI** The `[esi]` shortcode no longer passes an `is_json` attribute to the ESI block. (AndrewN)
 * **Object Cache** New opt-in igbinary serialization with the `LSOC_IGBINARY` constant. (GoldenSW PR#1136)
 * **Object Cache** Cache keys are now shorter; Redis ACL rules written for the old key prefix need updating. (GoldenSW PR#1137)
 * **Object Cache** Fixed repeated database queries when a cached entry cannot be read. (GoldenSW PR#1135)
