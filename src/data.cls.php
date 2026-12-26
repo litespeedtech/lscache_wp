@@ -44,6 +44,13 @@ class Data extends Root {
 	];
 
 	/**
+	 * An upgrade function was missing: skip all upgrades (site and network) in this request.
+	 *
+	 * @var bool
+	 */
+	private $_updater_missing = false;
+
+	/**
 	 * Map from URL-file type to integer code.
 	 *
 	 * @var array<string,int>
@@ -126,7 +133,7 @@ class Data extends Root {
 	public function conf_upgrade( $ver ) {
 		// Skip count check if `Use Primary Site Configurations` is on (deprecated note kept intentionally).
 
-		if ( $this->_get_upgrade_lock() ) {
+		if ( $this->_updater_missing || $this->_get_upgrade_lock() ) {
 			return;
 		}
 
@@ -149,6 +156,11 @@ class Data extends Root {
 			if ( version_compare( $ver, $k, '<' ) ) {
 				foreach ( $v as $v2 ) {
 					self::debug( "Updating [ori_v] $ver \t[to] $k \t[func] $v2" );
+					if ( ! is_callable( $v2 ) ) { // Mixed old/new files mid-update: release the lock, retry next request.
+						$this->_updater_missing = true;
+						$this->_set_upgrade_lock( false );
+						return;
+					}
 					call_user_func( $v2 );
 				}
 			}
@@ -193,7 +205,7 @@ class Data extends Root {
 	 * @return bool Whether the upgrade completed.
 	 */
 	public function conf_site_upgrade( $ver ) {
-		if ( $this->_get_upgrade_lock() ) {
+		if ( $this->_updater_missing || $this->_get_upgrade_lock() ) {
 			return false;
 		}
 
@@ -205,6 +217,11 @@ class Data extends Root {
 			if ( version_compare( $ver, $k, '<' ) ) {
 				foreach ( $v as $v2 ) {
 					self::debug( "Updating site [ori_v] $ver \t[to] $k \t[func] $v2" );
+					if ( ! is_callable( $v2 ) ) { // Mixed old/new files mid-update: release the lock, retry next request.
+						$this->_updater_missing = true;
+						$this->_set_upgrade_lock( false );
+						return false;
+					}
 					call_user_func( $v2 );
 				}
 			}
