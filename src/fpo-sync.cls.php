@@ -78,6 +78,14 @@ class FPO_Sync {
 	public static $why = '';
 
 	/**
+	 * The item the last patch() refused because its old value is nowhere in the FPO HTML (0 copies), null otherwise: its value differed already between the render the build was made from and the stored one.
+	 * Set only there; every other refusal leaves it null.
+	 *
+	 * @var int|null
+	 */
+	public static $absent = null;
+
+	/**
 	 * Levels of inline SVG or MathML read element by element; a deeper one is kept whole.
 	 */
 	const FOREIGN_DEPTH = 3;
@@ -259,7 +267,7 @@ class FPO_Sync {
 	 * @param array $item Item.
 	 * @return array
 	 */
-	private static function sig( $item ) {
+	public static function sig( $item ) {
 		list( $type, $val ) = $item;
 		if ( self::TYPE_ATTR === $type ) {
 			// A JSON object or array is compared by what it sets (json_set()), any other value as text.
@@ -303,6 +311,8 @@ class FPO_Sync {
 	 * @return string|false Patched HTML, or false when a change cannot be placed (`$why`).
 	 */
 	public static function patch( $html, $old, $now, $img_tag ) {
+		self::$absent = null;
+
 		self::$why = '';
 		$tokens    = count( $old ) === count( $now ) ? self::tokenize( $html ) : null;
 		if ( null === $tokens ) {
@@ -385,6 +395,8 @@ class FPO_Sync {
 					continue;
 				}
 				self::$why = $type . ' ' . substr( $key, 0, 120 ) . ': ' . count( $cands ) . ' in FPO HTML, ' . count( $olds ) . ' in the page';
+
+				self::$absent = $cands ? null : $i;
 				// For an attribute, where the old and new values part.
 				if ( self::TYPE_ATTR === $type ) {
 					$at         = strspn( $item[1] ^ $val, "\0" );
