@@ -147,8 +147,14 @@ class Core extends Root {
 			if ( $purge_queue && '-1' !== $purge_queue ) {
 				$this->http_header( $purge_queue );
 				Debug2::debug( '[Core] Purge Queue found&sent: ' . $purge_queue );
+				define( 'LSCWP_QUEUED_PURGE', $purge_queue );
+				// Reset only the header we read. A CLI or cron job may have added more tags.
+				global $wpdb;
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- update_option() cannot compare the previous value.
+				$wpdb->update( $wpdb->options, [ 'option_value' => '-1' ], [ 'option_name' => Purge::name( Purge::DB_QUEUE ), 'option_value' => $purge_queue ] );
+				wp_cache_delete_multiple( [ Purge::name( Purge::DB_QUEUE ), 'alloptions' ], 'options' );
 			}
-			if ( '-1' !== $purge_queue ) {
+			if ( ! $purge_queue ) {
 				Purge::update_option( Purge::DB_QUEUE, '-1' ); // Use -1 to bypass purge while still enable db update as WP's update_option will check value===false to bypass update
 			}
 
@@ -702,6 +708,7 @@ class Core extends Root {
 		// Send PURGE header (Always send regardless of cache setting disabled/enabled)
 		if ( defined( 'LITESPEED_ON' ) && $purge_header ) {
 			$this->http_header( $purge_header );
+			defined( 'LSCWP_QUEUED_PURGE' ) && header( LSCWP_QUEUED_PURGE, false ); // The header above replaces the queued one.
 			Debug2::log_purge( $purge_header );
 
 			if ( defined( 'LSCWP_LOG' ) ) {
