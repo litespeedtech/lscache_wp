@@ -130,9 +130,15 @@ class Data extends Root {
 			return;
 		}
 
-		$this->_set_upgrade_lock( true );
-
 		require_once LSCWP_DIR . 'src/data.upgrade.func.php';
+
+		foreach ( $this->_db_updater as $k => $v ) {
+			if ( version_compare( $ver, $k, '<' ) && array_filter( $v, 'is_callable' ) !== $v ) {
+				return;
+			}
+		}
+
+		$this->_set_upgrade_lock( true );
 
 		// Init log manually.
 		if ( $this->conf( Base::O_DEBUG ) ) {
