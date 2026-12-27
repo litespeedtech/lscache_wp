@@ -182,13 +182,13 @@ class Control extends Root {
 	 */
 	public function check_error_codes( $status_header, $code ) {
 		if ( array_key_exists( $code, $this->_response_header_ttls ) ) {
-			if ( self::is_cacheable() && ! $this->_response_header_ttls[ $code ] ) {
+			if ( ! $this->_response_header_ttls[ $code ] ) {
 				self::set_nocache( '[Ctrl] TTL is set to no cache [status_header] ' . $code );
 			}
 
 			// Set TTL.
 			self::set_custom_ttl( $this->_response_header_ttls[ $code ] );
-		} elseif ( self::is_cacheable() ) {
+		} else {
 			$first = substr( $code, 0, 1 );
 			if ( '4' === $first || '5' === $first ) {
 				self::set_nocache( '[Ctrl] 4xx/5xx default to no cache [status_header] ' . $code );
