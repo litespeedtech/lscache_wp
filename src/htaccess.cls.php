@@ -842,8 +842,9 @@ class Htaccess extends Root {
 			$iphone_versions = 'avif' === $next_gen_format ? '1[6-9]|[2-9][0-9]|[1-9][0-9]{2,}' : '1[4-9]|[2-9][0-9]|[1-9][0-9]{2,}';
 			$new_rules[]     = 'RewriteCond %{HTTP_USER_AGENT} iPhone\ OS\ (' . $iphone_versions . ')_ [NC,OR]';
 
-			// Check for macOS Safari (version >= 16.4).
-			$new_rules[] = 'RewriteCond %{HTTP_USER_AGENT} Macintosh.*Version/((1[7-9]|[2-9][0-9]|[1-9][0-9]{2,})|16\.([4-9]|[1-9][0-9])) [NC,OR]';
+			// AVIF on macOS requires macOS 13+ (Safari 18+ dropped macOS 12); WebP works from Safari 16.4+.
+			$mac_safari_versions = 'avif' === $next_gen_format ? '1[8-9]|[2-9][0-9]|[1-9][0-9]{2,}' : '(1[7-9]|[2-9][0-9]|[1-9][0-9]{2,})|16\.([4-9]|[1-9][0-9])';
+			$new_rules[]         = 'RewriteCond %{HTTP_USER_AGENT} Macintosh.*Version/(' . $mac_safari_versions . ') [NC,OR]';
 
 			$firefox_versions = 'avif' === $next_gen_format ? '9[3-9]|[1-9][0-9]{2,}' : '6[5-9]|[7-9][0-9]|[1-9][0-9]{2,}';
 			$new_rules[]      = 'RewriteCond %{HTTP_USER_AGENT} Firefox/(' . $firefox_versions . ') [NC]';
