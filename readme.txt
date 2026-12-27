@@ -280,6 +280,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Conf** Fixed "Could not save the setting" when turning off a setting that has no database row. (Faisal Ahammad PR#1141)
 * **Core** A database upgrade now waits when an upgrade function is missing during a plugin update, instead of crashing or staying locked. (PR#1119)
 * **3rd** WooCommerce: a guest's saved checkout details are no longer stored in the public cache.
+* **3rd** WooCommerce: the Product Reviews blocks no longer store a returning reviewer's details and pending review in the public cache. (GoldenSW)
 * **3rd** WoodMart: the ESI step now runs before the layout builder. (PR#1126)
 * **FPO** QUIC.cloud can build a page from one fetch: its signed `before_optm` fetch now gets next-gen image URLs.
 * **FPO** QUIC.cloud now learns about existing next-gen copies of image sizes that the page does not link. (PR#1133)
