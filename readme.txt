@@ -275,6 +275,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **Object Cache** New opt-in igbinary serialization with the `LSOC_IGBINARY` constant. (GoldenSW PR#1136)
 * **Object Cache** Cache keys are now shorter; Redis ACL rules written for the old key prefix need updating. (GoldenSW PR#1137)
 * **Object Cache** Fixed repeated database queries when a cached entry cannot be read. (GoldenSW PR#1135)
+* **Object Cache** `wp_cache_get_multiple()` now batches its Redis and Memcached reads. (GoldenSW PR#1138, amwhite1)
 * **CLI** New `wp litespeed-purge opcache` resets OPcache in web PHP; `wp litespeed-purge all` no longer tries it from CLI. (ignacyhologa #1116)
 * **Cloud** Old domain errors no longer block QUIC.cloud activation. (Faisal Ahammad PR#1139)
 * **Conf** Fixed "Could not save the setting" when turning off a setting that has no database row. (Faisal Ahammad PR#1141)

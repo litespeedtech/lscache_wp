@@ -556,9 +556,10 @@ class WP_Object_Cache {
 	 * @param bool       $force Optional. Force a backend lookup, including cached misses, for persistent groups.
 	 * @param bool       $found Optional. Whether the key was found in the cache (passed by reference).
 	 *                          Disambiguates a return of false, a storable value. Default null.
+	 * @param array      $batch Optional. Backend payloads already read by get_multiple(), by cache ID.
 	 * @return mixed|false The cache contents on success, false on failure to retrieve contents.
 	 */
-	public function get( $key, $group = 'default', $force = false, &$found = null ) {
+	public function get( $key, $group = 'default', $force = false, &$found = null, $batch = [] ) {
 		if ( ! $this->is_valid_key( $key ) ) {
 			return false;
 		}
@@ -590,7 +591,7 @@ class WP_Object_Cache {
 			if ( null === $readable ) {
 				$readable = $this->_backend_readable( $group );
 			}
-			$v = $this->_object_cache->get( $id, $group );
+			$v = $batch[ $id ] ?? $this->_object_cache->get( $id, $group );
 
 			if ( is_string( $v ) ) {
 				// igbinary starts with three NUL bytes. Serialized PHP arrays start with "a:".
@@ -668,9 +669,23 @@ class WP_Object_Cache {
 	 */
 	public function get_multiple( $keys, $group = 'default', $force = false ) {
 		$values = [];
+		$batch  = [];
+
+		if ( ! $force && ! $this->_object_cache->is_non_persistent( empty( $group ) ? 'default' : $group ) ) {
+			$ids = [];
+			foreach ( $keys as $key ) {
+				if ( is_int( $key ) || is_string( $key ) ) {
+					$ids[ $this->_key( $key, $group ) ] = 1;
+				}
+			}
+			$ids = array_keys( array_diff_key( $ids, $this->_cache, $this->_cache_404 ) );
+			if ( count( $ids ) > 1 ) {
+				$batch = $this->_object_cache->get_multi( $ids, $group );
+			}
+		}
 
 		foreach ( $keys as $key ) {
-			$values[ $key ] = $this->get( $key, $group, $force );
+			$values[ $key ] = $this->get( $key, $group, $force, $found, $batch );
 		}
 
 		return $values;

@@ -651,6 +651,7 @@ class Object_Cache extends Root {
 			}
 
 			if ( ! $this->_conn->getServerList() ) {
+				$this->_conn->setOption( \Memcached::OPT_TCP_NODELAY, true );
 				$this->_conn->addServer( $this->_cfg_host, (int) $this->_cfg_port );
 			}
 
@@ -797,6 +798,35 @@ class Object_Cache extends Root {
 	 */
 	public function last_get_missed() {
 		return $this->_last_get_missed;
+	}
+
+	/**
+	 * Get the payloads found for a list of keys in one backend read.
+	 *
+	 * @since 7.9.6
+	 *
+	 * @param string[] $keys  Cache keys.
+	 * @param string   $group Optional. Cache group name.
+	 * @return array Found payloads by key.
+	 */
+	public function get_multi( $keys, $group = '' ) {
+		if ( ! $this->_cfg_enabled || ! $this->_can_cache( $group ) || ! $this->_connect() ) {
+			return [];
+		}
+
+		if ( 'Redis' === $this->_oc_driver ) {
+			try {
+				$res = $this->_conn->mGet( $keys );
+			} catch ( \RedisException $ex ) {
+				$this->debug_oc( 'Redis mGet failed: ' . $ex->getMessage() );
+				return [];
+			}
+			$res = is_array( $res ) && count( $res ) === count( $keys ) ? array_combine( $keys, $res ) : [];
+		} else {
+			$res = $this->_conn->getMulti( $keys );
+		}
+
+		return array_filter( (array) $res, 'is_string' );
 	}
 
 	/**
