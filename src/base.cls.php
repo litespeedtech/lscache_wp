@@ -333,6 +333,7 @@ class Base extends Root {
 		self::O_CACHE_EXC_TAG,
 		self::O_CRAWLER,
 		self::O_CRAWLER_SITEMAP,
+		self::O_CRAWLER_COOKIES,
 		self::O_CDN,
 		self::O_CDN_ORI,
 		self::O_CDN_ORI_DIR,

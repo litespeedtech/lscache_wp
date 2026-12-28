@@ -279,6 +279,7 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 * **CLI** New `wp litespeed-purge opcache` resets OPcache in web PHP; `wp litespeed-purge all` no longer tries it from CLI. (ignacyhologa #1116)
 * **Cloud** Old domain errors no longer block QUIC.cloud activation. (Faisal Ahammad PR#1139)
 * **Conf** Fixed "Could not save the setting" when turning off a setting that has no database row. (Faisal Ahammad PR#1141)
+* **Crawler** Multisite: Cookie Simulation is now a per-site setting and is no longer taken from the primary site.
 * **Core** A database upgrade now waits when an upgrade function is missing during a plugin update, instead of crashing or staying locked. (PR#1119)
 * **3rd** WooCommerce: a guest's saved checkout details are no longer stored in the public cache.
 * **3rd** WooCommerce: the Product Reviews blocks no longer store a returning reviewer's details and pending review in the public cache. (GoldenSW)
