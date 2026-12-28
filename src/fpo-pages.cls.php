@@ -932,7 +932,7 @@ class FPO_Pages extends Root {
 	 * @since 7.9.5
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Vary, raw or stored.
-	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `base`; null when there is none.
+	 * @return array|null `design`, `lines`, `items`, `nonces`, `patches`, `base`, `random`, `pending`; null when there is none.
 	 */
 	public function load_fingerprint( $url_tag, $vary ) {
 		$filename = Data::cls()->load_url_file( $url_tag, $vary, 'fpo_src' );
@@ -940,7 +940,7 @@ class FPO_Pages extends Root {
 		if ( ! isset( $fp['v'], $fp['design'], $fp['lines'], $fp['items'] ) || FPO_Sync::VERSION !== (int) $fp['v'] || ! is_array( $fp['lines'] ) || ! is_array( $fp['items'] ) ) {
 			return null;
 		}
-		return $fp + [ 'patches' => 0, 'base' => '', 'nonces' => [] ];
+		return $fp + [ 'patches' => 0, 'base' => '', 'nonces' => [], 'random' => [], 'pending' => [] ];
 	}
 
 	/**
@@ -967,6 +967,9 @@ class FPO_Pages extends Root {
 				'patches' => (int) $patches,
 				// The render itself (pack_base()), needed to sync on QUIC.cloud; without it the fingerprint only compares.
 				'base'    => empty( $fp['base'] ) ? '' : (string) $fp['base'],
+				// Items whose value changes on every render, which keep the build's value; `pending` waits one render to tell (FPO::_learn_random()).
+				'random'  => array_values( array_unique( array_map( 'intval', (array) ( $fp['random'] ?? [] ) ) ) ),
+				'pending' => (array) ( $fp['pending'] ?? [] ),
 			]
 		);
 
