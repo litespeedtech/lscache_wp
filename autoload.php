@@ -65,6 +65,7 @@ $litespeed_php_files = array(
 	'src/metabox.cls.php',
 	'src/object-cache.cls.php',
 	'src/fpo.cls.php',
+	'src/fpo-blocks.cls.php',
 	'src/fpo-pages.cls.php',
 	'src/fpo-sync.cls.php',
 	'src/optimize.cls.php',

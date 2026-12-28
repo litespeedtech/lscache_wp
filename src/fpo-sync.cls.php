@@ -34,7 +34,7 @@ class FPO_Sync {
 	/**
 	 * Fingerprint format. A stored fingerprint of another format is recorded again, never compared.
 	 */
-	const VERSION = 14;
+	const VERSION = 15;
 
 	/**
 	 * Nonces left out of every comparison (value => `#`, ignore_nonces()): they change with the nonce tick, never by an edit.
@@ -110,7 +110,8 @@ class FPO_Sync {
 	 * @return array|null `design`, `lines` (a hash per design line), `skel`, `items`, `nonces`; null when the HTML cannot be read.
 	 */
 	public static function fingerprint( $html ) {
-		$tokens = self::tokenize( $html );
+		// An FPO slot's shell is the page's; what it holds (fallback, ESI include) is not.
+		$tokens = self::tokenize( FPO_Blocks::empty_shells( $html ) );
 		if ( null === $tokens ) {
 			return null;
 		}
@@ -1010,6 +1011,151 @@ class FPO_Sync {
 	}
 
 	/**
+	 * The rules a build needs, after its own CSS, to style its page as a builder stylesheet's file does now.
+	 * Null when only QUIC.cloud can bring the change in: a removed rule that may apply and is not overridden by a new rule
+	 * for the same selector setting each of its properties, an at-rule of its own, nested CSS, or a file it cannot read.
+	 *
+	 * @since 7.9.6
+	 * @param string $path     URL path of the sheet.
+	 * @param string $old_css  The copy the build was cut from.
+	 * @param string $file_md5 The file's md5 in this render's fingerprint.
+	 * @param array  $set      rule_context().
+	 * @return string|null The rules to add, wrappers closed; '' for none.
+	 */
+	public static function sheet_patch( $path, $old_css, $file_md5, $set ) {
+		$new_css = self::read_css( Utility::is_internal_file( $path ), self::SHEET_COPY_MAX );
+		$changed = null === $new_css || md5( $new_css ) !== $file_md5 ? null : self::changed_rules( $old_css, $new_css );
+		$named   = false === preg_match_all( self::RE_CLASS, $old_css, $m ) ? null : array_fill_keys( array_map( 'stripslashes', $m[1] ), true );
+		if ( null === $changed || null === $named ) {
+			return null;
+		}
+
+		$out  = '';
+		$add  = [];
+		$gone = [];
+		foreach ( $changed as $rule ) {
+			if ( ! self::rule_may_apply( $rule, $set['classes'], $set['recorded'], $named ) ) {
+				continue;
+			}
+			$at = strrpos( $rule['text'], '{' );
+			if ( false === $at || $rule['nested'] || '@' === substr( $rule['sel'], 0, 1 ) ) {
+				return null;
+			}
+			// Its wrappers and selector, and the properties it sets.
+			$key   = substr( $rule['text'], 0, $at );
+			$props = [];
+			foreach ( explode( ';', substr( $rule['text'], $at + 1, -1 ) ) as $decl ) {
+				if ( false !== strpos( $decl, ':' ) ) {
+					$props[ strtolower( trim( strstr( $decl, ':', true ) ) ) ] = true;
+				}
+			}
+			if ( '+' === $rule['side'] ) {
+				$add[ $key ] = ( $add[ $key ] ?? [] ) + $props;
+				$out        .= $rule['text'] . str_repeat( '}', substr_count( $rule['text'], '{' ) - substr_count( $rule['text'], '}' ) );
+			} else {
+				$gone[ $key ] = ( $gone[ $key ] ?? [] ) + $props;
+			}
+		}
+		// A removed rule's values stay in the build's CSS unless a later rule sets each of them again.
+		foreach ( $gone as $key => $props ) {
+			if ( array_diff_key( $props, $add[ $key ] ?? [] ) ) {
+				return null;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * A build with a builder stylesheet's patch (sheet_patch()) in place of the one it held, after its own CSS; '' removes it. Null when it cannot be placed.
+	 *
+	 * @since 7.9.6
+	 * @param string $html  Build.
+	 * @param string $path  URL path of the sheet.
+	 * @param string $rules sheet_patch().
+	 * @return string|null
+	 */
+	public static function put_sheet_patch( $html, $path, $rules ) {
+		$tag  = '<style data-lsfpo-css="' . esc_attr( $path ) . '">';
+		$html = preg_replace( '~' . preg_quote( $tag, '~' ) . '.*?</style>~s', '', $html );
+		if ( null === $html || '' === $rules ) {
+			return $html;
+		}
+		// Rules holding `</style` would end the block early.
+		$end = stripos( $html, '</head>' );
+		return false === $end || false !== stripos( $rules, '</style' ) ? null : substr_replace( $html, $tag . $rules . '</style>', $end, 0 );
+	}
+
+	/**
+	 * Whether Elementor wrote a stylesheet during this render: it then prints the file's rules inline, and its templates' links elsewhere, in this render only.
+	 * Told by a `<style>` that holds a file's rules while the render also links that file; a template printed inline on every render (a WoodMart menu block) has no link.
+	 *
+	 * @since 7.9.6
+	 * @param string $html This render.
+	 * @return bool
+	 */
+	public static function writes_builder_css( $html ) {
+		if ( false === strpos( $html, '>.elementor-' ) || ! preg_match_all( '~<style[^>]*>(\.elementor-(\d+) [^<]*)</style>~', $html, $m, PREG_SET_ORDER ) ) {
+			return false;
+		}
+		$dir = wp_get_upload_dir()['basedir'] . '/elementor/css/post-';
+		foreach ( $m as $style ) {
+			if ( preg_match( '~\bid=[\'"]elementor-post-' . $style[2] . '-css[\'"]~', $html ) && is_readable( $dir . $style[2] . '.css' ) && md5_file( $dir . $style[2] . '.css' ) === md5( $style[1] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Elementor element ids a render gave new values, the elements staying as they were (a section re-created, a template imported again).
+	 *
+	 * Paired by position: each old id must become one new id, everywhere, and neither may be found on the other render.
+	 *
+	 * @since 7.9.6
+	 * @param string $base The render the build matches.
+	 * @param string $now  This render.
+	 * @return array Old id => new id; empty when the ids are the same or do not pair.
+	 */
+	public static function id_renames( $base, $now ) {
+		preg_match_all( '~\bdata-id="([0-9a-f]{7,8})"~', $base, $a );
+		preg_match_all( '~\bdata-id="([0-9a-f]{7,8})"~', $now, $b );
+		if ( ! $a[1] || count( $a[1] ) !== count( $b[1] ) ) {
+			return [];
+		}
+		$was = array_flip( $a[1] );
+		$is  = array_flip( $b[1] );
+		$map = [];
+		foreach ( $a[1] as $i => $id ) {
+			$to = $b[1][ $i ];
+			if ( $id === $to ? isset( $map[ $id ] ) : isset( $is[ $id ] ) || isset( $was[ $to ] ) || ( $map[ $id ] ?? $to ) !== $to ) {
+				return [];
+			}
+			if ( $id !== $to ) {
+				$map[ $id ] = $to;
+			}
+		}
+		return count( array_unique( $map ) ) === count( $map ) ? $map : [];
+	}
+
+	/**
+	 * HTML or CSS with Elementor element ids renamed (id_renames()), as classes (`elementor-element-ID`) and as `data-id`.
+	 *
+	 * @since 7.9.6
+	 * @param string $text HTML or CSS.
+	 * @param array  $map  Old id => new id.
+	 * @return string
+	 */
+	public static function rename_ids( $text, $map ) {
+		return preg_replace_callback(
+			'~(?<=elementor-element-|data-id=")[0-9a-f]{7,8}\b~',
+			function ( $m ) use ( $map ) {
+				return $map[ $m[0] ] ?? $m[0];
+			},
+			$text
+		);
+	}
+
+	/**
 	 * A fingerprint with each stylesheet same_sheets() found unchanged read as its copy.
 	 *
 	 * @since 7.9.5
@@ -1351,12 +1497,17 @@ class FPO_Sync {
 	 * @param string     $base  The render the build matches.
 	 * @param string     $now   This render.
 	 * @param array|null $allow Local sheet ids (sheet_id()) that may be aligned, as keys (sheet_changes()); null: any.
+	 * @param array      $paths URL paths of sheets patched in PHP (FPO::_sheets_patchable()), aligned whatever their file is now.
 	 * @return string
 	 */
-	public static function align_stylesheets( $base, $now, $allow = null ) {
-		$was = [];
+	public static function align_stylesheets( $base, $now, $allow = null, $paths = [] ) {
+		$id_of = function ( $href ) use ( $paths ) {
+			$path = (string) wp_parse_url( $href, PHP_URL_PATH );
+			return in_array( $path, $paths, true ) ? $path : self::sheet_id( $href );
+		};
+		$was   = [];
 		foreach ( self::sheet_links( $base ) as $raw => $href ) {
-			$was[ self::sheet_id( $href ) ][ $raw ] = (string) wp_json_encode( array_diff_key( self::attrs( $raw ), [ 'href' => 1 ] ) );
+			$was[ $id_of( $href ) ][ $raw ] = (string) wp_json_encode( array_diff_key( self::attrs( $raw ), [ 'href' => 1 ] ) );
 		}
 		if ( ! $was ) {
 			return $now;
@@ -1364,7 +1515,7 @@ class FPO_Sync {
 
 		$swap = [];
 		foreach ( self::sheet_links( $now ) as $raw => $href ) {
-			$id = self::sheet_id( $href );
+			$id = $id_of( $href );
 			if ( empty( $was[ $id ] ) || isset( $was[ $id ][ $raw ] ) || ( null !== $allow && ! isset( $allow[ $id ] ) && preg_match( '~#[0-9a-f]{32}$~', $id ) ) ) {
 				continue;
 			}
@@ -1606,14 +1757,14 @@ class FPO_Sync {
 	}
 
 	/**
-	 * Whether an attribute value is content: data-* or an inline style, which page builders rewrite on a save. A nonce is neither design nor content.
+	 * Whether an attribute value is content: data-* or an inline style, which page builders rewrite on a save, or a title, which repeats a page's title (the comments feed link). A nonce is neither design nor content.
 	 *
 	 * @since 7.9.5
 	 * @param string $name Lowercased attribute name.
 	 * @return bool
 	 */
 	private static function is_content_attr( $name ) {
-		return ( 0 === strpos( $name, 'data-' ) || 'style' === $name ) && false === strpos( $name, 'nonce' );
+		return ( 0 === strpos( $name, 'data-' ) || 'style' === $name || 'title' === $name ) && false === strpos( $name, 'nonce' );
 	}
 
 	/**

@@ -69,6 +69,13 @@ class FPO extends Cloud_Queue_Svc {
 	private static $_esi_other = false;
 
 	/**
+	 * Whether this render has an FPO slot as ESI (FPO_Blocks).
+	 *
+	 * @var bool
+	 */
+	private static $_esi_slots = false;
+
+	/**
 	 * Whether this request's page-change check found a design change.
 	 *
 	 * @var bool
@@ -88,6 +95,13 @@ class FPO extends Cloud_Queue_Svc {
 	 * @var array
 	 */
 	private $_sheets = [];
+
+	/**
+	 * The build's builder stylesheet copies with this request's renamed element ids (_rename_ids()), as FPO_Pages::load_sheet_copies() gives them; null when none.
+	 *
+	 * @var array|null
+	 */
+	private $_renamed = null;
 
 	/**
 	 * The queue item this cron run sent last: queue key => item.
@@ -181,6 +195,8 @@ class FPO extends Cloud_Queue_Svc {
 	public static function esi_block( $params, $block_id ) {
 		if ( 'nonce' === $block_id && isset( $params['action'] ) && is_scalar( $params['action'] ) ) {
 			self::$_esi_nonces[ (string) $params['action'] ] = $params['action'];
+		} elseif ( FPO_Blocks::ESI_ID === $block_id ) {
+			self::$_esi_slots = true;
 		} else {
 			self::$_esi_other = true;
 		}
@@ -1300,8 +1316,8 @@ class FPO extends Cloud_Queue_Svc {
 		if ( ! did_action( 'wp' ) ) {
 			return 'not a page request';
 		}
-		// ESI blocks: a build would keep the blocks of the fetch it was made from. Nonce blocks are put back when it is served (_fresh_nonces()).
-		if ( ESI::has_esi() && ( self::$_esi_other || ! self::$_esi_nonces ) ) {
+		// ESI blocks: a build would keep the blocks of the fetch it was made from. Nonce blocks are put back when it is served (_fresh_nonces()), slot blocks too (FPO_Blocks::serve()).
+		if ( ESI::has_esi() && ( self::$_esi_other || ( ! self::$_esi_nonces && ! self::$_esi_slots ) ) ) {
 			return 'page has ESI blocks other than nonces';
 		}
 		// A logged-out visitor with an identity of their own (a WooCommerce guest session): their nonces and ESI markers are theirs alone, and a patch would write them into the shared build.
@@ -1398,6 +1414,8 @@ class FPO extends Cloud_Queue_Svc {
 					}
 					return false;
 				}
+				// The build's slot shells hold fallbacks only: this render's ESI includes and loader fill them.
+				$fresh = FPO_Blocks::serve( $fresh, $buffer );
 				self::debug( 'serve() hit' . self::_more( ': ' . $filepath_prefix . $filename . '.html' ) );
 				Core::comment( 'FPO served ✅' );
 				return $fresh;
@@ -1431,13 +1449,15 @@ class FPO extends Cloud_Queue_Svc {
 		if ( $filename !== $this->cls( 'Data' )->load_url_file( $url_tag, $vary, 'fpo' ) ) {
 			return self::_bail( 'sync: the build was replaced meanwhile, rebuilding instead [url] ' . $url_tag );
 		}
-		// QUIC.cloud sees no change in a sheet edited under the same URL and would keep the old used CSS.
-		if ( $this->_sheets['changed'] ) {
+		// QUIC.cloud sees no change in a sheet edited under the same URL and would keep the old used CSS: the result gets its new rules in PHP (_patch_synced_sheets()).
+		// A sheet whose change cannot be patched is rebuilt.
+		$base    = FPO_Pages::unpack_base( $fp['base'] );
+		$patched = $this->_sheets['changed'] ? $this->_sheets_patchable( $this->_sheets['changed'], $base, $buffer, $filename, $url_tag, $vary ) : [];
+		if ( null === $patched ) {
 			return self::_bail( 'sync: a stylesheet changed under the same URL, rebuilding instead' . self::_more( ': ' . implode( ', ', array_slice( $this->_sheets['changed'], 0, 3 ) ) ) );
 		}
-		// Undo a `?ver=` bump over an unchanged file and proven next-gen copies, so the URLs match the build's; else QUIC.cloud refuses the sync.
-		$base = FPO_Pages::unpack_base( $fp['base'] );
-		$now  = FPO_Sync::align_images( $base, FPO_Sync::align_stylesheets( $base, $buffer, $this->_sheets['allow'] ) );
+		// Undo a `?ver=` bump over an unchanged or patched file and proven next-gen copies, so the URLs match the build's; else QUIC.cloud refuses the sync.
+		$now = FPO_Sync::align_images( $base, FPO_Sync::align_stylesheets( $base, $buffer, $this->_sheets['allow'], $patched ) );
 		if ( ! $pages->save_sync( $url_tag, $vary, $fp['base'], $now, $filename, $this->_sheets['same'], self::_render_nonces() ) ) {
 			return self::_bail( '❌ Sync snapshot not saved, rebuilding instead [url] ' . $url_tag );
 		}
@@ -1452,6 +1472,32 @@ class FPO extends Cloud_Queue_Svc {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Builder stylesheets changed under their URL that a synced result can get in PHP: each has a copy, and its change can be patched (FPO_Sync::sheet_patch()).
+	 *
+	 * @since 7.9.6
+	 * @param array  $changed  sheet_changes() `changed`: URL paths, or a line whose path cannot be read.
+	 * @param string $base     The render the build matches.
+	 * @param string $buffer   This render.
+	 * @param string $filename The build serving this vary.
+	 * @param string $url_tag  Page identity.
+	 * @param string $vary     Raw vary.
+	 * @return array|null The URL paths; null when any of them only a rebuild can bring in.
+	 */
+	private function _sheets_patchable( $changed, $base, $buffer, $filename, $url_tag, $vary ) {
+		$html = File::read( LITESPEED_STATIC_DIR . $this->_build_filepath_prefix( 'fpo' ) . $filename . '.html' );
+		$kept = $this->cls( 'FPO_Pages' )->load_sheet_copies( $url_tag, $vary, '' );
+		$set  = $html ? FPO_Sync::rule_context( $base, $buffer, $html ) : null;
+		foreach ( $changed as $path ) {
+			$copy = isset( $kept['packed'][ $path ] ) ? FPO_Pages::unpack_sheet( $kept['packed'][ $path ] ) : null;
+			$id   = FPO_Sync::sheet_id( $path );
+			if ( null === $set || null === $copy || ! preg_match( '~#([0-9a-f]{32})$~', $id, $m ) || null === FPO_Sync::sheet_patch( $path, $copy, $m[1], $set ) ) {
+				return null;
+			}
+		}
+		return array_values( $changed );
 	}
 
 	/**
@@ -1652,13 +1698,19 @@ class FPO extends Cloud_Queue_Svc {
 	 * @param string $buffer  This render.
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
+	 * @param bool   $rename  Whether Elementor element ids renamed since the build may be taken into it (_rename_ids()).
 	 * @return string|false The HTML to serve; false when the page changed in a way only QUIC.cloud can carry into the build.
 	 */
-	private function _sync( $html, $buffer, $url_tag, $vary ) {
+	private function _sync( $html, $buffer, $url_tag, $vary, $rename = true ) {
 		$now = '' !== (string) $buffer ? FPO_Sync::fingerprint( $buffer ) : null;
 
 		if ( ! $now ) {
 			self::debug2( 'sync skipped: render not readable' );
+			return $html;
+		}
+		// Elementor regenerated its CSS (an update, Regenerate CSS & Data): this render differs from the next ones, which are compared.
+		if ( FPO_Sync::writes_builder_css( $buffer ) ) {
+			self::debug( 'sync skipped: Elementor wrote its CSS during this render' );
 			return $html;
 		}
 
@@ -1680,8 +1732,24 @@ class FPO extends Cloud_Queue_Svc {
 		// The nonces of the render the build matches are not this render's.
 		FPO_Sync::ignore_nonces( $old['nonces'] );
 
-		$now = $this->_same_sheets( $html, $buffer, $old, $now, $url_tag, $vary );
-		if ( $old['design'] !== $now['design'] ) {
+		// Elementor gave the elements new ids: compared, and patched, as if the build had them; anything else that changed still goes its own way.
+		$orig           = $html;
+		$this->_renamed = null;
+		if ( $rename && $old['design'] !== $now['design'] && '' !== $old['base'] ) {
+			list( $html, $old ) = $this->_rename_ids( $html, $buffer, $old, $url_tag, $vary );
+		}
+
+		$now        = $this->_same_sheets( $html, $buffer, $old, $now, $url_tag, $vary );
+		$now['css'] = $old['css'];
+		// A builder stylesheet changed under its URL and nothing else of the design: the build gets its new rules here.
+		$css = $old['design'] !== $now['design'] ? $this->_css_patch( $html, $buffer, $old, $now, $url_tag, $vary ) : null;
+		if ( null !== $css ) {
+			list( $html, $now ) = $css;
+		} elseif ( $old['design'] !== $now['design'] ) {
+			// Nothing of the renamed state is kept for QUIC.cloud: compared again as stored.
+			if ( $this->_renamed ) {
+				return $this->_sync( $orig, $buffer, $url_tag, $vary, false );
+			}
 			$where = ( count( $old['lines'] ) - count( $now['lines'] ) ) . ' line(s) removed at the end';
 			foreach ( $now['lines'] as $i => $hash ) {
 				if ( ! isset( $old['lines'][ $i ] ) || $old['lines'][ $i ] !== $hash ) {
@@ -1701,22 +1769,77 @@ class FPO extends Cloud_Queue_Svc {
 
 		$changed = FPO_Sync::changed_item( $old['items'], $now['items'] );
 
-		// Only per-render values differed (an image's id): the build as is.
+		// Only per-render values differed (an image's id): the build as is, or as its stylesheet patch left it.
 		if ( null === $changed ) {
-			return $html;
+			return null === $css && ! $this->_renamed ? $html : $this->_save_patch( $html, $buffer, $old, $now, $url_tag, $vary, null === $css ? 'ids' : 'css' );
 		}
 
 		self::debug( 'sync: content changed' . self::_more( ': ' . $changed ) );
-		$patched = $this->_patch( $html, $buffer, $old, $now, $url_tag, $vary, $changed );
+		$patched = $this->_patch( $html, $buffer, $old, $now, $url_tag, $vary, $changed, null !== $css || $this->_renamed );
 		if ( false !== $patched ) {
 			return $patched;
+		}
+		if ( $this->_renamed ) {
+			return $this->_sync( $orig, $buffer, $url_tag, $vary, false );
 		}
 		return $this->_to_qc( $url_tag, $vary, 'content: ' . $changed );
 	}
 
 	/**
+	 * The build and its stored fingerprint with the element ids Elementor renamed since (FPO_Sync::id_renames()), and _renamed set to its stylesheet copies renamed alike.
+	 * A sheet line of the fingerprint read as its copy is read as the renamed copy; the others keep their hash.
+	 *
+	 * @since 7.9.6
+	 * @param string $html    Stored FPO HTML.
+	 * @param string $buffer  This render.
+	 * @param array  $old     Stored fingerprint.
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @return array [ $html, $old ], as given when no ids were renamed.
+	 */
+	private function _rename_ids( $html, $buffer, $old, $url_tag, $vary ) {
+		$base = FPO_Pages::unpack_base( $old['base'] );
+		$map  = FPO_Sync::id_renames( $base, $buffer );
+		$base = $map ? FPO_Sync::rename_ids( $base, $map ) : '';
+		$fp   = '' === $base ? null : FPO_Sync::fingerprint( $base );
+		if ( ! $fp || count( $fp['lines'] ) !== count( $old['lines'] ) ) {
+			return [ $html, $old ];
+		}
+
+		$kept    = $this->cls( 'FPO_Pages' )->load_sheet_copies( $url_tag, $vary, '' );
+		$renamed = [ 'md5' => [], 'packed' => [], 'known' => [], 'map' => $map ];
+		foreach ( $kept['packed'] as $path => $packed ) {
+			$css = FPO_Pages::unpack_sheet( $packed );
+			if ( null === $css ) {
+				return [ $html, $old ];
+			}
+			$css                        = FPO_Sync::rename_ids( $css, $map );
+			$renamed['md5'][ $path ]    = md5( $css );
+			$renamed['packed'][ $path ] = FPO_Pages::pack_base( $css );
+		}
+		foreach ( $fp['skel'] as $i => $line ) {
+			if ( $fp['lines'][ $i ] === $old['lines'][ $i ] || ! preg_match( FPO_Sync::RE_SHEET_LINE, $line, $m ) ) {
+				continue;
+			}
+			if ( isset( $renamed['md5'][ $m[1] ] ) && substr( md5( substr( $line, 0, -32 ) . $kept['md5'][ $m[1] ] ), 0, 8 ) === $old['lines'][ $i ] ) {
+				$fp['skel'][ $i ]  = substr( $line, 0, -32 ) . $renamed['md5'][ $m[1] ];
+				$fp['lines'][ $i ] = substr( md5( $fp['skel'][ $i ] ), 0, 8 );
+			} else {
+				// Its stored hash, not this file: a sheet patched since compares as changed, so its patch is made again.
+				$fp['skel'][ $i ]  = $old['lines'][ $i ];
+				$fp['lines'][ $i ] = $old['lines'][ $i ];
+			}
+		}
+
+		$this->_renamed = $renamed;
+		self::debug( 'sync: Elementor element ids renamed since the build: ' . count( $map ) );
+		$old = array_merge( $old, [ 'design' => md5( implode( "\n", $fp['skel'] ) ), 'lines' => $fp['lines'], 'items' => $fp['items'], 'base' => FPO_Pages::pack_base( $base ) ] );
+		return [ FPO_Sync::rename_ids( $html, $map ), $old ];
+	}
+
+	/**
 	 * This render's fingerprint, with each builder stylesheet whose change styles nothing on the page read as its stored copy.
-	 * Also notes local stylesheets changed under the same URL, which QUIC.cloud cannot see (_queue_sync() rebuilds).
+	 * Also notes local stylesheets changed under the same URL, which QUIC.cloud cannot see (_queue_sync() rebuilds those it cannot patch).
 	 *
 	 * @since 7.9.5
 	 * @param string $html    Stored FPO HTML.
@@ -1733,7 +1856,7 @@ class FPO extends Cloud_Queue_Svc {
 		if ( $old['design'] !== $now['design'] && '' !== $old['base'] ) {
 			$pages = $this->cls( 'FPO_Pages' );
 			$build = md5( $html );
-			$kept  = $pages->load_sheet_copies( $url_tag, $vary, $build );
+			$kept  = $this->_renamed ?? $pages->load_sheet_copies( $url_tag, $vary, $build );
 			if ( $kept['md5'] ) {
 				$known = $kept['known'];
 				$notes = defined( 'LSCWP_LOG' ) ? [] : null;
@@ -1764,6 +1887,53 @@ class FPO extends Cloud_Queue_Svc {
 	}
 
 	/**
+	 * Bring builder stylesheets changed under their URL into the build in PHP, when nothing else of the design changed.
+	 * Each sheet's patch is its new rules since the copy the build was cut from (FPO_Sync::sheet_patch()), written after the build's own CSS.
+	 *
+	 * @since 7.9.6
+	 * @param string $html    Stored FPO HTML.
+	 * @param string $buffer  This render.
+	 * @param array  $old     Stored fingerprint.
+	 * @param array  $now     This render's fingerprint, after _same_sheets().
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @return array|null [ patched HTML, $now with the patched sheets in `css` ]; null when only QUIC.cloud can bring the change in.
+	 */
+	private function _css_patch( $html, $buffer, $old, $now, $url_tag, $vary ) {
+		if ( count( $old['lines'] ) !== count( $now['lines'] ) || '' === $old['base'] ) {
+			return null;
+		}
+		$kept  = $this->_renamed ?? $this->cls( 'FPO_Pages' )->load_sheet_copies( $url_tag, $vary, md5( $html ) );
+		$set   = null;
+		$paths = [];
+		foreach ( $now['lines'] as $i => $hash ) {
+			if ( $old['lines'][ $i ] === $hash ) {
+				continue;
+			}
+			// Only a builder sheet's line, which was the same sheet before: as its copy, or as a file patched in since.
+			if ( ! preg_match( FPO_Sync::RE_SHEET_LINE, $now['skel'][ $i ], $m ) || ! isset( $kept['md5'][ $m[1] ] )
+				|| ( substr( md5( substr( $now['skel'][ $i ], 0, -32 ) . $kept['md5'][ $m[1] ] ), 0, 8 ) !== $old['lines'][ $i ] && ! in_array( $m[1], $old['css'], true ) ) ) {
+				return null;
+			}
+			$set   = $set ?? FPO_Sync::rule_context( FPO_Pages::unpack_base( $old['base'] ), $buffer, $html );
+			$copy  = FPO_Pages::unpack_sheet( $kept['packed'][ $m[1] ] );
+			$rules = null === $set || null === $copy ? null : FPO_Sync::sheet_patch( $m[1], $copy, $m[2], $set );
+			$html  = null === $rules ? null : FPO_Sync::put_sheet_patch( $html, $m[1], $rules );
+			if ( null === $html ) {
+				self::debug( 'sync: a builder stylesheet change only QUIC.cloud can bring in: ' . $m[1] );
+				return null;
+			}
+			$paths[] = $m[1];
+		}
+		if ( ! $paths ) {
+			return null;
+		}
+		$now['css'] = array_values( array_unique( array_merge( $old['css'], $paths ) ) );
+		self::debug( 'sync: builder stylesheets written in PHP: ' . implode( ', ', $paths ) );
+		return [ $html, $now ];
+	}
+
+	/**
 	 * Write a content-only change into the stored build: the patched HTML becomes the vary's build, this render its fingerprint.
 	 *
 	 * @since 7.9.5
@@ -1774,19 +1944,36 @@ class FPO extends Cloud_Queue_Svc {
 	 * @param string $url_tag Page identity.
 	 * @param string $vary    Raw vary.
 	 * @param string $changed The first changed item, for the check list.
+	 * @param bool   $sheets  Whether $html carries a stylesheet patch of this request (_css_patch()), to store even with no content to write.
 	 * @return string|false The HTML to serve, or false when the change cannot be placed: it goes the QUIC.cloud way.
 	 */
-	private function _patch( $html, $buffer, $old, $now, $url_tag, $vary, $changed ) {
+	private function _patch( $html, $buffer, $old, $now, $url_tag, $vary, $changed, $sheets = false ) {
 		$patched = FPO_Sync::patch( $html, $old['items'], $now['items'], \Closure::fromCallable( [ $this, '_nextgen_img' ] ) );
 
 		if ( false === $patched ) {
 			return self::_bail( 'sync: a content change could not be placed in the FPO HTML' . self::_more( ': ' . FPO_Sync::$why ) );
 		}
 		// Only per-render values differed: nothing to store.
-		if ( $patched === $html ) {
+		if ( $patched === $html && ! $sheets ) {
 			return $html;
 		}
+		return $this->_save_patch( $patched, $buffer, $old, $now, $url_tag, $vary, 'content: ' . $changed );
+	}
 
+	/**
+	 * Store a build patched in PHP as the vary's build, this render as its fingerprint.
+	 *
+	 * @since 7.9.6
+	 * @param string $patched Patched FPO HTML.
+	 * @param string $buffer  This render.
+	 * @param array  $old     Stored fingerprint.
+	 * @param array  $now     This render's fingerprint.
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @param string $detail  What was patched (`content: …`, `css`), for the build's manifest.
+	 * @return string|false The HTML to serve; false when it cannot be stored: it goes the QUIC.cloud way.
+	 */
+	private function _save_patch( $patched, $buffer, $old, $now, $url_tag, $vary, $detail ) {
 		// Stored with the assets of the build it was patched from. No purge: this request serves it.
 		$pages = $this->cls( 'FPO_Pages' );
 		$md5   = md5( $patched );
@@ -1798,7 +1985,7 @@ class FPO extends Cloud_Queue_Svc {
 		$replaced = (string) $data->load_url_file( $url_tag, $vary, 'fpo' );
 		$assets   = $pages->load_assets( $replaced );
 		// The old build's nonce map, for the values the patch kept; the ones this render wrote are in the current tick, so this request's serve adds them (_fresh_nonces()).
-		if ( ! $assets || ! $pages->save_assets( $md5, array_merge( $assets, [ 'action' => 'synced_plugin', 'cause' => 'patch', 'detail' => 'content: ' . $changed, 'nonce_map' => FPO_Pages::nonces_in( $assets['nonce_map'], $patched ) ] ) ) ) {
+		if ( ! $assets || ! $pages->save_assets( $md5, array_merge( $assets, [ 'action' => 'synced_plugin', 'cause' => 'patch', 'detail' => $detail, 'nonce_map' => FPO_Pages::nonces_in( $assets['nonce_map'], $patched ) ] ) ) ) {
 			return self::_bail( '❌ No asset manifest for the patched build [file] ' . $file );
 		}
 		$groups = FPO_Pages::vary_groups( $vary );
@@ -1807,13 +1994,47 @@ class FPO extends Cloud_Queue_Svc {
 		$patches     = (int) $old['patches'] + 1;
 		$now['base'] = FPO_Pages::pack_base( $buffer );
 		$pages->save_fingerprint( $url_tag, $vary, $now, $patches );
+		// The copies the build was cut from, and the UCSS and CCSS served with it, with its renamed element ids.
+		if ( $this->_renamed ) {
+			$pages->save_sheet_copies( $url_tag, $vary, $this->_renamed['packed'] );
+			$this->_rename_css( $url_tag, $vary, $this->_renamed['map'], $groups );
+		}
 		// The build a patch replaces is no sync's source, and the patched build keeps its JS, CSS and images: not a rebuilt build's grace period.
 		$pages->shorten_grace( $url_tag, $vary, $replaced );
 		$pages->end_check( $url_tag, $vary, 'synced_plugin' );
 
-		self::debug( 'sync: content updated in PHP [patches] ' . $patches );
+		self::debug( 'sync: ' . strtok( $detail, ':' ) . ' updated in PHP [patches] ' . $patches );
 
 		return $patched;
+	}
+
+	/**
+	 * Rename element ids in the UCSS and CCSS stored for this page (_write_css()): under FPO's key and the keys the normal services read, each file that names one.
+	 *
+	 * @since 7.9.6
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @param array  $map     Old id => new id.
+	 * @param array  $groups  FPO_Pages::vary_groups() of the vary.
+	 */
+	private function _rename_css( $url_tag, $vary, $map, $groups ) {
+		$normal = $this->_normal_keys();
+		// Also the vary this request's own CSS is read under (CSS::_ccss()).
+		$varies = array_unique( array_merge( $normal['varies'], [ $this->cls( 'Vary' )->finalize_full_varies() ] ) );
+		foreach ( [ 'ucss', 'ccss' ] as $type ) {
+			$keys = [ [ $url_tag, $vary ] ];
+			foreach ( '' !== $normal[ $type ] ? $varies : [] as $normal_vary ) {
+				$keys[] = [ $normal[ $type ], $normal_vary ];
+			}
+			foreach ( $keys as $key ) {
+				$file = $this->cls( 'Data' )->load_url_file( $key[0], $key[1], $type );
+				$css  = $file ? (string) File::read( LITESPEED_STATIC_DIR . $this->_build_filepath_prefix( $type ) . $file . '.css' ) : '';
+				$new  = '' === $css ? '' : FPO_Sync::rename_ids( $css, $map );
+				if ( $new !== $css && ! $this->_save_css_con( $type, $new, $key[0], $key[1], FPO_Pages::queue_key( $key[0], $key[1] ), $groups['mobile'], $groups['nextgen'] ) ) {
+					self::debug( '❌ ' . $type . ' with renamed element ids not saved [key] ' . $key[0] );
+				}
+			}
+		}
 	}
 
 	/**
@@ -2155,6 +2376,13 @@ class FPO extends Cloud_Queue_Svc {
 		}
 		$content = File::remove_zero_space( $content );
 
+		// The render the new build is compared with (below). A sync keeps the build's used CSS: builder stylesheets changed since get their new rules here (_queue_sync()).
+		$pages                    = $this->cls( 'FPO_Pages' );
+		list( $kept, $from_sync ) = $pages->kept_render( $v['url_tag'], $v['vary'], ! empty( $v['sync'] ) );
+		if ( $synced && ! empty( $kept['fp']['skel'] ) ) {
+			list( $content, $kept ) = $this->_patch_synced_sheets( $content, $kept, $v['url_tag'], $v['vary'] );
+		}
+
 		// Write to file
 		$filecon_md5 = md5( $content );
 
@@ -2196,8 +2424,6 @@ class FPO extends Cloud_Queue_Svc {
 		// Record the render the new build is compared with, so a change made during the build shows on the next render.
 		// QUIC.cloud's own read is not comparable with a visitor's render: use the one that showed the synced change, else the one the build was requested with.
 		// A sync queued while this request was in flight is not in its result: that render is not used, and the change shows again on the next render.
-		$pages                    = $this->cls( 'FPO_Pages' );
-		list( $kept, $from_sync ) = $pages->kept_render( $url_tag, $vary, ! empty( $v['sync'] ) );
 		// The fingerprint taken with the render: one taken now would read today's stylesheets and miss a CSS change made during the build.
 		$fp = $kept['fp'];
 		if ( ! $fp ) {
@@ -2207,6 +2433,11 @@ class FPO extends Cloud_Queue_Svc {
 			// A synced result keeps the build's stylesheet copies, so sheets whose change styled nothing read as those copies.
 			if ( $synced && ! empty( $kept['same'] ) && isset( $fp['skel'] ) ) {
 				$fp = FPO_Sync::with_sheets( $fp, $kept['same'] );
+			} elseif ( ! empty( $kept['same'] ) && isset( $fp['skel'] ) ) {
+				// A sync QUIC.cloud built in full takes new copies (below): the sheets the render read as their copies are read as their files again, else every render shows them changed.
+				$fp = FPO_Sync::with_sheets( $fp, array_map( function ( $e ) {
+					return [ 'from' => $e['to'], 'to' => $e['from'] ];
+				}, $kept['same'] ) );
 			}
 			$fp['base'] = FPO_Pages::pack_base( $kept['render'] );
 			$pages->save_fingerprint( $url_tag, $vary, $fp, 0 );
@@ -2220,6 +2451,40 @@ class FPO extends Cloud_Queue_Svc {
 		// Evict a copy cached before the FPO tag existed.
 		$this->cls( 'Purge' )->purge_url( $v['url'], true, true );
 		return true;
+	}
+
+	/**
+	 * A synced result with the new rules of each builder stylesheet changed since its build was cut (FPO_Sync::sheet_patch()): QUIC.cloud's sync kept the build's used CSS.
+	 * A sheet that cannot be patched now is read as its copy in the fingerprint, so the next render sees its change again and rebuilds.
+	 *
+	 * @since 7.9.6
+	 * @param string $content Synced result.
+	 * @param array  $kept    FPO_Pages::kept_render(): `fp` (with `skel`), `render`, `same`.
+	 * @param string $url_tag Page identity.
+	 * @param string $vary    Raw vary.
+	 * @return array [ $content, $kept ]
+	 */
+	private function _patch_synced_sheets( $content, $kept, $url_tag, $vary ) {
+		$copies = $this->cls( 'FPO_Pages' )->load_sheet_copies( $url_tag, $vary, '' );
+		$set    = null;
+		foreach ( $kept['fp']['skel'] as $line ) {
+			if ( ! preg_match( FPO_Sync::RE_SHEET_LINE, $line, $m ) || ! isset( $copies['md5'][ $m[1] ] ) || $copies['md5'][ $m[1] ] === $m[2] || isset( $kept['same'][ $m[1] ] ) ) {
+				continue;
+			}
+			$set   = $set ?? FPO_Sync::rule_context( $kept['render'], $kept['render'], $content );
+			$copy  = FPO_Pages::unpack_sheet( $copies['packed'][ $m[1] ] );
+			$rules = null === $set || null === $copy ? null : FPO_Sync::sheet_patch( $m[1], $copy, $m[2], $set );
+			$html  = null === $rules ? null : FPO_Sync::put_sheet_patch( $content, $m[1], $rules );
+			if ( null === $html ) {
+				$kept['same'][ $m[1] ] = [ 'from' => $copies['md5'][ $m[1] ], 'to' => $m[2] ];
+				self::debug( 'sync: a stylesheet change the synced result cannot get, left for a rebuild: ' . $m[1] );
+				continue;
+			}
+			$content             = $html;
+			$kept['fp']['css'][] = $m[1];
+			self::debug( 'sync: builder stylesheet written into the synced result: ' . $m[1] );
+		}
+		return [ $content, $kept ];
 	}
 
 	/**
