@@ -655,6 +655,11 @@ class FPO extends Cloud_Queue_Svc {
 			return self::_bail( 'Not sent: file URL [url] ' . $v['url'] );
 		}
 
+		// A phone row queued before the fix, or while Cache Mobile was on: phones now share the desktop build (_page_vary()).
+		if ( ! $this->conf( self::O_CACHE_MOBILE ) && FPO_Pages::vary_groups( $v['vary'] )['mobile'] ) {
+			return self::_bail( 'Not sent: mobile vary while Cache Mobile is off [k] ' . $queue_k );
+		}
+
 		// Last: a row queued under another Next-Gen Image Format setting would be kept under a vary nobody is served.
 		return '' !== $queue_k && '' !== $v['url'] && '' !== $v['url_tag'] &&
 			( empty( $v['is_nextgen'] ) || in_array( $v['is_nextgen'], [ 'webp', 'avif' ], true ) ) &&
@@ -1142,6 +1147,10 @@ class FPO extends Cloud_Queue_Svc {
 		// Guest Mode plays no part in a page's varies: a guest and a visitor share one build.
 		self::$_vary_cookies = [];
 		$vary                = $this->cls( 'Vary' )->finalize_full_varies( true );
+		// Guest Mode alone adds the server's `ismobile` (Cache Mobile off): QUIC.cloud builds both at desktop size, so phones share the desktop build.
+		if ( ! $this->conf( self::O_CACHE_MOBILE ) ) {
+			$vary = implode( '+', array_diff( explode( '+', $vary ), [ 'ismobile' ] ) );
+		}
 
 		// A vary per visitor-chosen value (currency, language) would never be reused: such a visitor gets the normal page.
 		// The registered ones too (WooCommerce Cart Vary, the Vary Cookies setting): the server keys the cache on them without this request naming them.
