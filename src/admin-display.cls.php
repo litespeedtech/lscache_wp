@@ -131,6 +131,13 @@ class Admin_Display extends Base {
 	const RULECONFLICT_DISMISSED = 'ExpiresDefault_0';
 
 	/**
+	 * Plugins covered by the dismissed ESI nonce notice.
+	 *
+	 * @var string
+	 */
+	const DB_ESI_NONCE_DISMISSED = 'esi_nonce_dismissed';
+
+	/**
 	 * Router type for QC hide banner.
 	 *
 	 * @var string
@@ -762,6 +769,8 @@ class Admin_Display extends Base {
 			}
 		}
 
+		$this->_show_esi_nonce_notice();
+
 		// One time msg
 		$messages       = self::get_option( self::DB_MSG, [] );
 		$added_thickbox = false;
@@ -828,6 +837,82 @@ class Admin_Display extends Base {
 
 		// Show version news
 		Cloud::cls()->news();
+	}
+
+	/**
+	 * Suggest enabling ESI when an active plugin prints nonces that would expire in the public cache.
+	 *
+	 * Computed per page load and echoed only, so enabling ESI clears it immediately.
+	 *
+	 * @since [version]
+	 * @return void
+	 */
+	private function _show_esi_nonce_notice() {
+		// ESI needs LiteSpeed Enterprise or QUIC.cloud.
+		if ( $this->_is_network_admin || ! defined( 'LITESPEED_ON' ) || $this->conf( self::O_ESI ) || ( ! LSWCP_ESI_SUPPORT && ! $this->conf( self::O_CDN_QUIC ) ) ) {
+			return;
+		}
+
+		// A nonce is only guaranteed valid for half of its lifetime.
+		if ( $this->conf( self::O_CACHE_TTL_PUB ) <= (int) apply_filters( 'nonce_life', DAY_IN_SECONDS, -1 ) / 2 ) {
+			return;
+		}
+
+		global $pagenow;
+		$page = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( 'index.php' !== $pagenow && 'plugins.php' !== $pagenow && 0 !== strpos( $page, 'litespeed' ) ) {
+			return;
+		}
+
+		$dismissed = (array) self::get_option( self::DB_ESI_NONCE_DISMISSED, [] );
+		$plugins   = self::_esi_nonce_plugins();
+		if ( ! array_diff( $plugins, $dismissed ) ) {
+			return;
+		}
+
+		$msg = sprintf(
+			/* translators: %s: comma separated list of plugin or theme names */
+			esc_html__( 'These active plugins or themes use nonces that can expire on cached pages: %s. Forms and other features may stop working unless ESI is enabled.', 'litespeed-cache' ),
+			'<strong>' . esc_html( implode( ', ', $plugins ) ) . '</strong>'
+		);
+
+		$msg .= ' <a href="' . esc_url( admin_url( 'admin.php?page=litespeed-cache#esi' ) ) . '">' . esc_html__( 'ESI Settings', 'litespeed-cache' ) . '</a>';
+		$msg .= ' | <a href="' . esc_url( Utility::build_url( Core::ACTION_DISMISS, GUI::TYPE_DISMISS_ESI_NONCE ) ) . '">' . esc_html__( 'Dismiss', 'litespeed-cache' ) . '</a>';
+
+		self::note( $msg, true, true );
+	}
+
+	/**
+	 * Active plugins and themes known to print nonces on public pages.
+	 *
+	 * Their nonce actions are listed in data/esi.nonces.txt or registered in thirdparty/.
+	 *
+	 * @since [version]
+	 * @return string[] Product names.
+	 */
+	private static function _esi_nonce_plugins() {
+		$plugins = [
+			'Advanced Forms'        => class_exists( 'AF', false ),
+			'Divi'                  => defined( 'ET_CORE' ),
+			'Easy Digital Downloads' => defined( 'EDD_PLUGIN_FILE' ),
+			'Elementor Pro'         => defined( 'ELEMENTOR_PRO_VERSION' ),
+			'Gravity Forms'         => class_exists( 'GFCommon', false ),
+			'MetForm'               => defined( 'METFORM_VERSION' ),
+			'The Events Calendar'   => class_exists( 'Tribe__Events__Main', false ),
+			'WS Form'               => defined( 'WS_FORM_VERSION' ),
+		];
+
+		return array_keys( array_filter( $plugins ) );
+	}
+
+	/**
+	 * Hide the ESI nonce notice until another listed plugin is activated.
+	 *
+	 * @since [version]
+	 * @return void
+	 */
+	public static function dismiss_esi_nonce() {
+		self::update_option( self::DB_ESI_NONCE_DISMISSED, self::_esi_nonce_plugins() );
 	}
 
 	/**
