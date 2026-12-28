@@ -265,35 +265,33 @@ Please don't report a suspected vulnerability in this support forum. Reporting d
 == Changelog ==
 
 = 7.9.6 - Dec 28 2026 =
-* **Media** Lazy Load now uses native browser lazy loading instead of a JS library.
-* **Cache** Temporary redirects (302, 303, 307) are no longer cached unless a TTL is set for that status code. (PR#1129)
-* **Cache** Mobile pages are now cached only when `wp_is_mobile()` agrees with the mobile vary. (PR#1110)
-* **Cache** The multisite activation page and requests carrying a password reset cookie are no longer cached. (xpnt)
-* **Cache** Drop Query String: a request with more than 100 `&` separators in its query string is no longer cached. (xpnt)
-* **Cache** Block themes: a returning commenter's details and pending comment are no longer stored in the public cache. (GoldenSW #1085)
-* **ESI** Fixed ESI blocks not loading on block themes that escape `&` in the include URL. (PR#1132)
-* **ESI** Fixed the admin bar Edit link pointing to the front page on URLs with a query string. (PR#1113)
-* **ESI** The `[esi]` shortcode no longer passes an `is_json` attribute to the ESI block. (AndrewN)
-* **Object Cache** New opt-in igbinary serialization with the `LSOC_IGBINARY` constant. (GoldenSW PR#1136)
-* **Object Cache** Cache keys are now shorter; Redis ACL rules written for the old key prefix need updating. (GoldenSW PR#1137)
-* **Object Cache** Fixed repeated database queries when a cached entry cannot be read. (GoldenSW PR#1135)
-* **Object Cache** `wp_cache_get_multiple()` now batches its Redis and Memcached reads. (GoldenSW PR#1138, amwhite1)
-* **CLI** New `wp litespeed-purge opcache` resets OPcache in web PHP; `wp litespeed-purge all` no longer tries it from CLI. (ignacyhologa #1116)
+* **Media** Lazy Load now uses native browser lazy loading; the JS library is removed.
+* **Cache** Temporary redirects (302, 303, 307) are cached only when a TTL is set for that status code. (PR#1129)
+* **Cache** Mobile pages are cached only when `wp_is_mobile()` agrees with the mobile vary. (PR#1110)
+* **Cache** The multisite activation page and password reset cookie requests are no longer cached. (xpnt)
+* **Cache** Drop Query String: requests with over 100 `&` in the query string are no longer cached. (xpnt)
+* **Cache** Block themes: a commenter's details are no longer stored in the public cache. (GoldenSW #1085)
+* **ESI** Fixed ESI blocks not loading on block themes. (PR#1132)
+* **ESI** Fixed the admin bar Edit link on URLs with a query string. (PR#1113)
+* **ESI** The `[esi]` shortcode no longer passes `is_json` to the ESI block. (AndrewN)
+* **Object Cache** New opt-in igbinary serialization via `LSOC_IGBINARY`. (GoldenSW PR#1136)
+* **Object Cache** Shorter cache keys; update Redis ACL rules written for the old prefix. (GoldenSW PR#1137)
+* **Object Cache** Fixed repeated database queries on unreadable entries. (GoldenSW PR#1135)
+* **Object Cache** `wp_cache_get_multiple()` now batches Redis and Memcached reads. (GoldenSW PR#1138, amwhite1)
+* **CLI** New `wp litespeed-purge opcache`; `wp litespeed-purge all` no longer resets OPcache from CLI. (ignacyhologa #1116)
 * **Cloud** Old domain errors no longer block QUIC.cloud activation. (Faisal Ahammad PR#1139)
-* **Conf** Fixed "Could not save the setting" when turning off a setting that has no database row. (Faisal Ahammad PR#1141)
-* **Crawler** Multisite: Cookie Simulation is now a per-site setting and is no longer taken from the primary site.
-* **Core** A database upgrade now waits when an upgrade function is missing during a plugin update, instead of crashing or staying locked. (PR#1119)
-* **3rd** WooCommerce: a guest's saved checkout details are no longer stored in the public cache.
-* **3rd** WooCommerce: the Product Reviews blocks no longer store a returning reviewer's details and pending review in the public cache. (GoldenSW)
-* **3rd** WoodMart: the ESI step now runs before the layout builder. (PR#1126)
-* **FPO** QUIC.cloud can build a page from one fetch: its signed `before_optm` fetch now gets next-gen image URLs.
-* **FPO** QUIC.cloud now learns about existing next-gen copies of image sizes that the page does not link. (PR#1133)
-* **FPO** A page's builds now expire when its URL or the permalink structure changes.
-* **FPO** Purge All - FPO now removes the whole FPO folder, and a Clear button shows while FPO is off. (PR#1130)
-* **FPO** Requests to QUIC.cloud now carry the reason for the change. (PR#1117)
-* **FPO** The WP Cron warning now shows only when WP Cron is not running. (PR#1118)
-* **FPO** Queue rows already sent to QUIC.cloud now show in green. (PR#1134)
-* **FPO** The debug log now shows whether a QUIC.cloud page fetch was signed.
+* **Conf** Fixed "Could not save the setting" when turning a setting off. (Faisal Ahammad PR#1141)
+* **Crawler** Multisite: Cookie Simulation is now a per-site setting.
+* **Core** Fixed a database upgrade crashing or staying locked during a plugin update. (PR#1119)
+* **3rd** WooCommerce: a guest's checkout details are no longer stored in the public cache.
+* **3rd** WooCommerce: Product Reviews blocks no longer store a reviewer's details in the public cache. (GoldenSW)
+* **3rd** WoodMart: ESI now runs before the layout builder. (PR#1126)
+* **FPO** QUIC.cloud can now build a page from one fetch.
+* **FPO** Existing next-gen image copies are now reported to QUIC.cloud. (PR#1133)
+* **FPO** Builds expire when the page URL or permalink structure changes.
+* **FPO** Purge All - FPO removes the whole FPO folder; a Clear button shows while FPO is off. (PR#1130)
+* **FPO** Requests to QUIC.cloud carry the change reason; the debug log shows whether a fetch was signed. (PR#1117)
+* **FPO** GUI: the WP Cron warning shows only when WP Cron is not running; sent queue rows show in green. (PR#1118, PR#1134)
 
 = 7.9.5 - Dec 10 2026 =
 * 🌱**FPO** (Beta) Full Page Optimization to maximize the page score.
