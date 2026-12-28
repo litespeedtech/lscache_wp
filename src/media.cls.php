@@ -914,8 +914,8 @@ class Media extends Root {
 				}
 			}
 
-			if ( 'webp' === $this->_sys_format && preg_match( '/Macintosh.+Version\/([0-9.]+)/i', $ua, $matches ) ) {
-				if ( version_compare( $matches[1], '16.4', '>=' ) ) {
+			if ( preg_match( '/Macintosh.+Version\/([0-9.]+)/i', $ua, $matches ) ) {
+				if ( version_compare( $matches[1], 'avif' === $this->_sys_format ? '18' : '16.4', '>=' ) ) {
 					return true;
 				}
 			}
