@@ -74,6 +74,8 @@ class Router extends Base {
 
 	const TYPE = 'litespeed_type';
 
+	const DROP_QS_MAX_ARGS = 100;
+
 	const ITEM_HASH       = 'hash';
 
 	private static $_esi_enabled;
@@ -850,6 +852,9 @@ class Router extends Base {
 		$uri = explode( '?', $_SERVER['REQUEST_URI'], 2 );
 		if ( ! isset( $uri[1] ) || '' === $uri[1] ) {
 			return;
+		}
+		if ( substr_count( $uri[1], '&' ) > self::DROP_QS_MAX_ARGS ) {
+			Control::set_nocache_hard( 'too many query string arguments' );
 		}
 		$pattern = '/\A(?:' . implode( '|', $patterns ) . ')/';
 		$parts   = preg_split( '/(?<=&)/', $uri[1], -1, PREG_SPLIT_NO_EMPTY );

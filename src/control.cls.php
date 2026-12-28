@@ -730,6 +730,11 @@ class Control extends Root {
 	 * @return void
 	 */
 	public function finalize() {
+		if ( 'wp-activate.php' === $GLOBALS['pagenow'] || isset( $_COOKIE[ 'wp-activate-' . COOKIEHASH ] ) || isset( $_COOKIE[ 'wp-resetpass-' . COOKIEHASH ] ) ) {
+			self::set_nocache_hard( 'one-time credential request' );
+			return;
+		}
+
 		// if ( defined( 'LITESPEED_GUEST' ) && LITESPEED_GUEST ) {
 			// return;
 		// }
