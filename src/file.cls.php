@@ -573,6 +573,28 @@ HTACCESS;
 	}
 
 	/**
+	 * Whether a stylesheet was built from a Cloudflare challenge or error page instead of the real page.
+	 *
+	 * Matches only names and rules of those pages: other `cf-` classes (e.g. `.cf-turnstile`) are fine on a real page.
+	 *
+	 * @since [version]
+	 * @param string $css Stylesheet.
+	 * @return bool
+	 */
+	public static function css_is_block_page( $css ) {
+		$css = (string) preg_replace( '~/\*.*?(?:\*/|\z)~s', '', (string) $css );
+
+		// Selectors only: a `{` has to follow, so the same text in a string or `url()` does not count.
+		if ( preg_match( '~#(?:cf-wrapper|cf-error-details|challenge-error-text)(?![\w-])(?=[^{};]*\{)~', $css ) ) {
+			return true;
+		}
+
+		// A challenge page's critical CSS can leave out the hidden error text. Its two layout rules together identify it then.
+		return preg_match( '~\.main-content\s*\{\s*margin\s*:\s*8rem auto\s*;\s*padding-left\s*:\s*1\.5rem\s*;\s*max-width\s*:\s*60rem\s*[;}]~', $css )
+			&& preg_match( '~body\s*\{\s*display\s*:\s*flex\s*;\s*flex-direction\s*:\s*column\s*;[^}]*height\s*:\s*100vh~', $css );
+	}
+
+	/**
 	 * Appends an array of strings into a file (.htaccess ), placing it between
 	 * BEGIN and END markers.
 	 *
