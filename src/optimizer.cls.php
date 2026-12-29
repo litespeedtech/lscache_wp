@@ -64,7 +64,11 @@ class Optimizer extends Root {
 				Debug2::debug('Failed to minify HTML: HTML minification resulted in empty HTML');
 				return $content;
 			}
-			// Same switch as the footer comment in Core::send_headers_force().
+			/**
+			 * Same switch as the footer comment in Core::send_headers_force(), here for the HTML Minify comment.
+			 *
+			 * @param bool $show_comment Whether to add the comment. Always true at this call.
+			 */
 			if (!defined('LSCACHE_ESI_SILENCE') && apply_filters('litespeed_comment', true)) {
 				$content_final .= "\n" . '<!-- Page optimized by LiteSpeed Cache @' . date('Y-m-d H:i:s', time() + LITESPEED_TIME_OFFSET) . ' -->';
 			}

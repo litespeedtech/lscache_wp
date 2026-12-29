@@ -1482,7 +1482,15 @@ class Purge extends Base {
 		$post_type_obj     = $post_type ? get_post_type_object( $post_type ) : null;
 		$skip_non_viewable = false;
 		if ( $post_type_obj && ! $post_type_obj->_builtin && ! is_post_type_viewable( $post_type_obj ) ) {
-			// Non-public CPTs purge only their own tag; return false to purge related pages too.
+			/**
+			 * Filters whether a post of a non-viewable custom post type purges only its own tag.
+			 *
+			 * Return false to purge the related pages too: front page, all pages and archives,
+			 * or everything when "Purge All On Post Update" is on.
+			 *
+			 * @param bool $skip_non_viewable Whether to skip the related pages. Default true.
+			 * @param int  $post_id           Post ID.
+			 */
 			$skip_non_viewable = apply_filters( 'litespeed_purge_post_skip_non_viewable', true, $post_id );
 		}
 

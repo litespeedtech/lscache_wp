@@ -65,6 +65,12 @@ class Metabox extends Root {
 	 * @return void
 	 */
 	public function add_meta_boxes( $post_type ) {
+		/**
+		 * Filters whether to hide the LiteSpeed Cache box in the post editor.
+		 *
+		 * @param bool   $bypass    Return true to hide the box. Default false.
+		 * @param string $post_type Current post type.
+		 */
 		if ( apply_filters( 'litespeed_bypass_metabox', false, $post_type ) ) {
 			return;
 		}

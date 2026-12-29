@@ -188,6 +188,9 @@ class API extends Base {
 	 *
 	 * Disables all LiteSpeed Cache features with a given reason.
 	 *
+	 * Defines LITESPEED_DISABLE_ALL. Fire it before Core::init() runs on `after_setup_theme`
+	 * to stop caching and optimization. A later call does not remove hooks already added.
+	 *
 	 * @since 2.9.7.2
 	 * @access public
 	 * @param string $reason The reason for disabling all features.
