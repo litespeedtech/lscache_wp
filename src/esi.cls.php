@@ -315,11 +315,13 @@ class ESI extends Root {
 		!empty($_SERVER['ESI_REFERER']) && defined('LSCWP_LOG') && self::debug('[ESI] ESI_REFERER: ' . $_SERVER['ESI_REFERER']);
 
 		/**
-		 * Only when ESI's parent is not REST, replace REQUEST_URI to avoid breaking WP5 editor REST call
+		 * Only when ESI's parent is not REST and the block is not a context-free nonce,
+		 * replace REQUEST_URI to avoid breaking WP5 editor REST call or rendering a full page
+		 * for a nonce subrequest.
 		 *
 		 * @since 2.9.3
 		 */
-		if (!empty($_SERVER['ESI_REFERER']) && !$this->cls('REST')->is_rest($_SERVER['ESI_REFERER'])) {
+		if ('nonce' !== $_GET[self::QS_ACTION] && !empty($_SERVER['ESI_REFERER']) && !$this->cls('REST')->is_rest($_SERVER['ESI_REFERER'])) {
 			self::debug('overwrite REQUEST_URI to ESI_REFERER [from] ' . $_SERVER['REQUEST_URI'] . ' [to] ' . $_SERVER['ESI_REFERER']);
 			if (!empty($_SERVER['ESI_REFERER'])) {
 				$_SERVER['REQUEST_URI'] = $_SERVER['ESI_REFERER'];
