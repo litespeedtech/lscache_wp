@@ -312,6 +312,11 @@ class ESI extends Root {
 		 */
 		!defined('LSCACHE_IS_ESI') && define('LSCACHE_IS_ESI', $_GET[self::QS_ACTION]); // Reused this to ESI block ID
 
+		// Serve context-free nonce blocks before other template_redirect callbacks print or redirect.
+		if ('nonce' === $_GET[self::QS_ACTION]) {
+			add_action('template_redirect', array( $this, 'load_nonce_early' ), -99999);
+		}
+
 		!empty($_SERVER['ESI_REFERER']) && defined('LSCWP_LOG') && self::debug('[ESI] ESI_REFERER: ' . $_SERVER['ESI_REFERER']);
 
 		/**
@@ -966,6 +971,21 @@ class ESI extends Root {
 				Control::set_no_vary();
 			}
 		}
+	}
+
+	/**
+	 * Serve a nonce ESI block before other template_redirect callbacks run.
+	 *
+	 * @access public
+	 * @since 7.9.7
+	 */
+	public function load_nonce_early() {
+		if ($this->_esi_invalid || !defined('LSCACHE_IS_ESI') || 'nonce' !== LSCACHE_IS_ESI) {
+			return;
+		}
+
+		$this->load_esi_block();
+		exit;
 	}
 
 	/**
