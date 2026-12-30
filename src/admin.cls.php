@@ -138,7 +138,9 @@ class Admin extends Root {
 
 		switch ( $action ) {
 			case Router::ACTION_SAVE_SETTINGS:
-				$this->cls( 'Admin_Settings' )->save( wp_unslash( $_POST ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- Match the registered Cache page slug exactly.
+				$cache_form = 'admin.php' === ( $GLOBALS['pagenow'] ?? null ) && 'litespeed-cache' === ( $_GET['page'] ?? null );
+				$this->cls( 'Admin_Settings' )->save( wp_unslash( $_POST ), $cache_form ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 				break;
 
 			case Router::ACTION_SAVE_SETTINGS_NETWORK:

@@ -26,6 +26,12 @@
 	color: #D9534F;
 }
 
+@media screen and (max-width: 782px) {
+	#wpadminbar li#wp-admin-bar-litespeed-delegated-purge {
+		display: block;
+	}
+}
+
 *[litespeed-accesskey]:not([data-litespeed-noprefix]):before {
 	content: '[' attr(litespeed-accesskey) '] ';
 }

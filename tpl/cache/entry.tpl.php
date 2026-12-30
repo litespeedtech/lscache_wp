@@ -93,6 +93,9 @@ foreach ( $wp_orig_roles->roles as $k => $v ) {
 	$roles[ $k ] = $v['name'];
 }
 ksort( $roles );
+$delegated_roles = Delegated_Purge::roles();
+ksort( $delegated_roles );
+$delegated_purge = Delegated_Purge::settings();
 ?>
 
 <div class="wrap">
@@ -132,7 +135,11 @@ ksort( $roles );
 
 		<?php
 		$this->form_action();
+		?>
+		<input type="hidden" name="<?php echo esc_attr( Delegated_Purge::FORM_MARKER ); ?>" value="1">
+		<input type="hidden" name="<?php echo esc_attr( Delegated_Purge::FORM_NONCE ); ?>" value="<?php echo esc_attr( Delegated_Purge::save_nonce( $delegated_purge, $delegated_roles ) ); ?>">
 
+		<?php
 		require LSCWP_DIR . 'tpl/inc/check_if_network_disable_all.php';
 		require LSCWP_DIR . 'tpl/cache/more_settings_tip.tpl.php';
 
@@ -143,8 +150,9 @@ ksort( $roles );
 		}
 
 		do_action( 'litespeed_settings_content', 'cache' );
-
-		$this->form_end();
 		?>
+		<input type="hidden" name="<?php echo esc_attr( Delegated_Purge::FORM_COMPLETE ); ?>" value="1">
+
+		<?php $this->form_end(); ?>
 	</div>
 </div>
