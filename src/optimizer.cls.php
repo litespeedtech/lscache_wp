@@ -355,8 +355,12 @@ class Optimizer extends Root {
 
 			if ( false !== $con && $file_type == 'css' ) {
 				$dirname = dirname($real_file[0]);
+				$docroot = isset($_SERVER['DOCUMENT_ROOT']) ? sanitize_text_field(wp_unslash($_SERVER['DOCUMENT_ROOT'])) : '';
+				if ('' === $docroot) {
+					$docroot = Router::frontend_path();
+				}
 
-				$con = Lib\UriRewriter::rewrite($con, $dirname);
+				$con = Lib\UriRewriter::rewrite($con, $dirname, $docroot);
 			}
 		}
 
