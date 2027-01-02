@@ -354,9 +354,13 @@ class Optimizer extends Root {
 			$con = File::read($real_file[0]);
 
 			if ( false !== $con && $file_type == 'css' ) {
-				$dirname = dirname($real_file[0]);
-
-				$con = Lib\UriRewriter::rewrite($con, $dirname);
+				if (empty($_SERVER['DOCUMENT_ROOT'])) {
+					// The filesystem root can be the site directory, so preserve the public URL prefix.
+					$path = '/' . ltrim(parse_url($src, PHP_URL_PATH), '/');
+					$con  = Lib\UriRewriter::prepend($con, rtrim(dirname($path), '/\\') . '/');
+				} else {
+					$con = Lib\UriRewriter::rewrite($con, dirname($real_file[0]));
+				}
 			}
 		}
 
